@@ -554,6 +554,8 @@ export function actionResult (request: string, r: { ok?: boolean; message?: stri
 // ---------------------------------------------------------------- hello / channel / send
 
 export function hello (s: ServerEntry, modules: ModuleDescriptor[]) {
+  // a (re)connecting service runs exactly the modules it reports now (later registrations add to that)
+  for (const set of moduleServices.values()) set.delete(s.id)
   const accepted = (modules || []).filter(d => registerModule(s, d))
   const task = s.task ? cloud().tasks.find(t => t.name === s.task) : undefined
   const settings: Record<string, unknown> = {}
