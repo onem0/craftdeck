@@ -9,7 +9,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 BASE="${T4_BASE:-/var/tmp/craftdeck-v04-test}"
 PANEL="${T4_PANEL:-8424}"; PROXY="${T4_PROXY:-25590}"; DB="${T4_DB:-5499}"
 HOME_T="$BASE/home"; PREFIX="$BASE/prog"; SVC=craftdeck-t4
-HOME_B="$BASE/home-b"; PREFIX_B="$BASE/prog-b"; SVC_B=craftdeck-t4b; PANEL_B=$((PANEL+1))
+HOME_B="$BASE/home-b"; PREFIX_B="$BASE/prog-b"; SVC_B=craftdeck-t4b; PANEL_B="${T4_PANEL_B:-8434}"
 PASS=0; FAIL=0
 ok() { PASS=$((PASS+1)); echo "OK   $*"; }
 bad() { FAIL=$((FAIL+1)); echo "FAIL $*"; }

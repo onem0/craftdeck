@@ -34,6 +34,11 @@ function fallbackGroup (): GroupEntry | undefined {
   return cloud().groups.find(g => g.fallback)
 }
 
+/** A fallback group that has a task (= players have a lobby to land in). */
+function lobbyReady (): boolean {
+  return cloud().groups.some(g => g.fallback && cloud().tasks.some(t => t.groups.includes(g.name)))
+}
+
 /** Addresses players can connect to (LAN/VPN IPv4 of this machine + the proxy port). */
 export function connectAddresses (port: number): string[] {
   const out: string[] = []
@@ -50,7 +55,7 @@ export function setupStatus () {
   const lobbyTask = lobby ? cloud().tasks.find(t => t.groups.includes(lobby.name)) : undefined
   return {
     // networks that already have a proxy and a fallback group count as set up (no hint, nothing to do)
-    done: st.done || (!!proxy && !!lobby),
+    done: st.done || (!!proxy && lobbyReady()),
     eulaAccepted: !!st.eulaAcceptedAt,
     emptyNetwork: isEmptyNetwork(),
     noProxy: !proxy,
@@ -60,7 +65,7 @@ export function setupStatus () {
     lobby: lobby ? { group: lobby.name, task: lobbyTask?.name || null, running: lobbyTask ? servicesOf(lobbyTask.name).filter(s => javaPid(s.dir)).length : 0 } : null,
     // what the dialog still has to do
     needsProxy: !proxy,
-    needsLobby: !lobby,
+    needsLobby: !lobbyReady(),
     suggestedPort: freeGamePort(25565),
     permissions: { enabled: permissionsConfig().enabled }
   }
@@ -247,26 +252,32 @@ export function completeSetup (o: SetupInput, who: Actor): Job {
       if (javaPid(proxy.dir)) await restartServer(getServer(proxy.id), job, 0)
     }
     // the lobby: fallback group, template and a dynamic task (needs the EULA)
-    if (!fallbackGroup()) {
+    let lobbyCreated = false
+    if (!lobbyReady()) {
       const { version, build } = await newestStable('paper')
-      if (!cloud().groups.some(g => g.name === 'lobby')) saveGroup(validateGroup({ name: 'lobby', fallback: true }))
-      else { const g = cloud().groups.find(x => x.name === 'lobby')!; saveGroup(validateGroup({ fallback: true }, g)) }
+      const existing = fallbackGroup()
+      const groupName = existing?.name || 'lobby'
+      if (!existing) {
+        if (!cloud().groups.some(g => g.name === 'lobby')) saveGroup(validateGroup({ name: 'lobby', fallback: true }))
+        else { const g = cloud().groups.find(x => x.name === 'lobby')!; saveGroup(validateGroup({ fallback: true }, g)) }
+      }
       const tdir = templateDir('lobby/default')
       if (!existsSync(tdir)) {
         mkdirSync(tdir, { recursive: true, mode: 0o700 })
         writeFileSync(join(tdir, 'server.properties'), 'motd=craftdeck lobby\nmax-players=100\nspawn-protection=0\nallow-flight=true\n')
       }
       saveTask(validateTask({
-        name: 'Lobby', type: 'paper', version, build, memory, groups: ['lobby'], templates: ['lobby/default'], static: false,
+        name: cloud().tasks.some(t => t.name === 'Lobby') ? `Lobby${Date.now() % 1000}` : 'Lobby', type: 'paper', version, build, memory, groups: [groupName], templates: ['lobby/default'], static: false,
         minServices: 1, maxServices: 3, autostart: true, eula: true,
         autoscale: { enabled: true, playersPerService: 50, scaleUpAt: 0.8, scaleDownAfterMinutes: 10 }
       } as any))
-      jobLog(job, `lobby: group "lobby" (fallback), template lobby/default, task Lobby (Paper ${version}, ${memory}) – the first service starts in a moment`)
+      jobLog(job, `lobby: group "${groupName}" (fallback), template lobby/default, Paper ${version}, ${memory} – the first service starts in a moment`)
       saveSetup({ lobbyCreated: true })
+      lobbyCreated = true
     }
     saveSetup({ done: true, eulaAcceptedAt: new Date().toISOString() })
     networkChanged()
     const p = proxyEntry()
-    return { addresses: p ? connectAddresses(p.port) : [] }
+    return { addresses: p ? connectAddresses(p.port) : [], lobbyCreated }
   })
 }

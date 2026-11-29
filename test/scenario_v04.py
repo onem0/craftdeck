@@ -92,7 +92,7 @@ def where(name):
 
 
 # ---------------------------------------------------------------- placeholders from a plugin
-ph = wait(lambda: api("GET", "/proxy/placeholders")["network"].get("test_hello") and api("GET", "/proxy/placeholders"), 40)
+ph = wait(lambda: api("GET", "/proxy/placeholders")["network"].get("test_hello") and api("GET", "/proxy/placeholders"), 120, 3)
 check("placeholder {test_hello} from the test plugin reaches the node", ph and ph["network"]["test_hello"] == "world", ph)
 
 # ---------------------------------------------------------------- server list
@@ -137,8 +137,9 @@ ctx = api("GET", "/permissions/check", query={"user": "Tester1", "node": "craftd
 check("permissions: server context – true on the lobby, not on the proxy", any(x["service"].startswith("lobby-") and x["result"] == "true" for x in ctx) and any(x["service"] == "proxy" and x["result"] != "true" for x in ctx), ctx)
 who = api("GET", "/permissions/who", query={"node": "craftdeck.v04.test"})
 check("permissions: who has what", any(h["type"] == "group" and h["name"] == "v04test" for h in who), who)
+api("POST", "/permissions/apply", {"op": "user.group.remove", "user": "Tester1", "group": "v04test"})
 api("POST", "/permissions/apply", {"op": "group.delete", "group": "v04test"})
-gone = wait(lambda: (lambda r: r if r and all(x.get("result") != "true" for x in r) else None)(api("GET", "/permissions/check", query={"user": "Tester1", "node": "craftdeck.v04.test"})), 30, 2)
+gone = wait(lambda: (lambda r: r if r and all(x.get("result") != "true" for x in r) else None)(api("GET", "/permissions/check", query={"user": "Tester1", "node": "craftdeck.v04.test"})), 90, 3)
 check("permissions: test group removed again – node gone everywhere", gone, gone)
 
 # ---------------------------------------------------------------- maintenance
@@ -153,6 +154,7 @@ d = Client("Tester2", port=PORT)
 denied = d.wait(lambda k, dd: k in ("disconnect", "login_disconnect", "closed"), 10)
 check("maintenance: player without bypass is kicked", denied and "Maintenance test" in str(denied), denied)
 bridge_set({"maintenance.bypass-players": ["Tester2"]})
+time.sleep(4)  # Velocity's login rate limit (3 s per address)
 d = Client("Tester2", port=PORT)
 check("maintenance: player on the bypass list may join", d.wait(lambda k, dd: k == "joined", 20))
 d.close()

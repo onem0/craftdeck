@@ -21,7 +21,7 @@
         <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :description="error" />
       </div>
       <div v-else class="space-y-3">
-        <UAlert color="success" variant="subtle" icon="i-lucide-circle-check" :title="t('setup.done')" :description="t('setup.doneText')" />
+        <UAlert color="success" variant="subtle" icon="i-lucide-circle-check" :title="t('setup.done')" :description="lobbyCreated ? t('setup.doneText') : ''" />
         <div class="text-sm">{{ t('setup.connect') }}</div>
         <ul class="space-y-1">
           <li v-for="a in result" :key="a"><code class="rounded bg-elevated px-2 py-1 text-base">{{ a }}</code></li>
@@ -49,6 +49,7 @@ const busy = ref(false)
 const log = ref<string[]>([])
 const error = ref('')
 const result = ref<string[] | null>(null)
+const lobbyCreated = ref(false)
 watch(() => [dialogOpen.value, setup.value] as const, () => {
   if (dialogOpen.value && setup.value && !busy.value && !result.value) port.value = setup.value.proxy?.port || setup.value.suggestedPort || 25565
 }, { immediate: true })
@@ -65,7 +66,7 @@ async function run () {
       if (j.log.length > seen) { log.value.push(...j.log.slice(seen).map((l: any) => l.msg)); seen = j.log.length }
     }
     if (j.state === 'failed') error.value = j.error
-    else result.value = j.result?.addresses || []
+    else { result.value = j.result?.addresses || []; lobbyCreated.value = !!j.result?.lobbyCreated }
     await refresh()
   } catch {} finally { busy.value = false }
 }
