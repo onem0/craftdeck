@@ -116,7 +116,10 @@ and swaps them without surprises (see [updates](updates.md#bridges)).
 | Plugin API | driver API | SDK with settings schemas, actions, status, kv, events, channels |
 | Web UI | separate (rest module + 3rd-party UIs) | built in, renders plugin settings from their schema |
 | Existing servers | usually migrated into templates | adopted in place as static tasks |
-| Game logic (signs, NPCs, permissions, syncproxy …) | official modules | always plugins of your own – craftdeck ships none |
+| Permissions | permission module | LuckPerms on every service, managed through the core ([permissions](permissions.md)) |
+| SyncProxy (MOTD, tab list, maintenance) | syncproxy module | in the core's proxy bridge ([proxy](proxy.md)) |
+| Setup | console setup | a fresh network starts its proxy by itself; the lobby after the EULA in the setup dialog |
+| Game logic (signs, NPCs, lobbies, gates …) | official modules | always plugins of your own – craftdeck ships none |
 
 ## Trust model
 

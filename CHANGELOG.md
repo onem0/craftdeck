@@ -2,6 +2,32 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] – 2026-11-29
+
+### Added
+- **A fresh installation is a working network:** on the first start of an empty network craftdeck creates and starts
+  a default proxy (Velocity, newest stable, static task "Proxy", port 25565 or the next free one, online mode, modern
+  forwarding with a generated secret in `secrets/`, the bridge). The **setup dialog** (and `craftdeck setup`) asks
+  for the Minecraft EULA, the proxy port and the lobby memory, creates a lobby (fallback group, template
+  `lobby/default`, dynamic task) and shows the address to connect to. Networks without a proxy get a banner with the
+  same dialog – nothing is changed without the admin.
+- **Permissions in the core:** LuckPerms (Modrinth, sha512) is installed into every service; all services get the same
+  storage, messaging and a server context per group through `.craftdeck/env` (password only in `secrets/`). Optional
+  PostgreSQL container. Panel page, `craftdeck perms …` and `/api/v1/permissions/*`: groups, inheritance, weight,
+  prefix/suffix/meta, nodes with contexts and expiry, players, tracks, who has what, and a check on every service.
+  Changes go through the LuckPerms API on the proxy.
+- **Proxy features in the core** (like SyncProxy): maintenance for the network, groups and tasks with bypass
+  permission and bypass list, kick text, own server list and version text; server list variants (rotate/random,
+  conditions), hover list, max players; animated tab list header/footer, per group. Panel page with previews,
+  `craftdeck proxy …`.
+- **Placeholders:** `{online}`, `{max}`, `{player}`, `{server}`, `{group}`, … and plugin placeholders through the SDK
+  (`Craftdeck.placeholder(name, supplier)`), also from other services.
+
+### Changed
+- Static servers load `.craftdeck/env` from their `start.sh` (see docs/permissions.md); services created by craftdeck do
+  so automatically.
+- The forwarding secret of the proxy is read from `forwarding-secret-file` in `velocity.toml`.
+
 ## [0.3.0] – 2026-11-29
 
 ### Added

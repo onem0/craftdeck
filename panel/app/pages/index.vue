@@ -7,6 +7,9 @@
       </UDashboardNavbar>
     </template>
     <template #body>
+      <UAlert v-if="setup && !setup.done && setup.proxy" class="mb-4" color="primary" variant="subtle" icon="i-lucide-rocket"
+              :title="t('setup.finishTitle')" :description="setup.needsLobby ? t('setup.finishText') : t('setup.finishTextNoLobby')"
+              :actions="[{ label: t('setup.open'), color: 'primary', variant: 'solid', onClick: openSetup }]" />
       <div v-if="data" class="grid gap-4 lg:grid-cols-3">
         <!-- network -->
         <UCard v-if="data.network" class="lg:col-span-3">
@@ -68,6 +71,7 @@
 </template>
 
 <script setup lang="ts">
+const { setup, open: openSetup } = useSetup()
 const { t, fmtDuration } = useT()
 const { data, error, loading, refresh } = useLoad<any>('/overview', 10000)
 </script>

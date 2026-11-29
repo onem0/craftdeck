@@ -15,6 +15,7 @@ export default defineNitroPlugin(() => {
       startScheduler()
       startCloudManager()
       startUpdateTimer()
+      bootstrapOnStart()
       autostartAfterBoot().catch(e => console.error('[craftdeck] autostart', e))
     }
     markStartup(true)

@@ -162,14 +162,19 @@ export function networkPlayers (): NetPlayer[] {
 
 // ---------------------------------------------------------------- status (pushed by every service)
 
-interface ServiceStatus { time: number; server: Record<string, any>; modules: Record<string, { values: Record<string, unknown>; tables: unknown[] }> }
+interface ServiceStatus { time: number; server: Record<string, any>; modules: Record<string, { values: Record<string, unknown>; tables: unknown[] }>; placeholders: Record<string, string> }
 const statuses = new Map<string, ServiceStatus>()
+const PLACEHOLDER = /^[a-z0-9_]{1,48}$/
 
-export function setStatus (service: string, st: { server?: any; modules?: any }): void {
+export function setStatus (service: string, st: { server?: any; modules?: any; placeholders?: any }): void {
   if (JSON.stringify(st || {}).length > 1024 * 1024) throw createError({ statusCode: 413, statusMessage: 'status too large' })
   const mods: ServiceStatus['modules'] = {}
   for (const [id, v] of Object.entries(st.modules || {})) if (moduleRunsOn(id).includes(service)) mods[id] = v as any
-  statuses.set(service, { time: Date.now(), server: st.server || {}, modules: mods })
+  const ph: Record<string, string> = {}
+  if (st.placeholders && typeof st.placeholders === 'object') {
+    for (const [k, v] of Object.entries(st.placeholders).slice(0, 100)) if (PLACEHOLDER.test(k)) ph[k] = String(v ?? '').slice(0, 256)
+  }
+  statuses.set(service, { time: Date.now(), server: st.server || {}, modules: mods, placeholders: ph })
   // only a proxy reports the players of the network
   const isProxy = getConfig().servers.find(x => x.id === service)?.type === 'velocity'
   if (isProxy && st.server?.proxy && Array.isArray(st.server.players)) syncPlayers(service, st.server.players)
@@ -209,7 +214,29 @@ export function networkSnapshot () {
     const mine = services.filter(s => s.groups.includes(g.name))
     return { name: g.name, fallback: g.fallback, services: mine.length, running: mine.filter(s => s.state === 'running').length, players: mine.reduce((n, s) => n + s.players, 0), maintenance: c.cloud.maintenance || g.maintenance }
   })
-  return { maintenance: c.cloud.maintenance, services, groups, players: networkPlayers() }
+  return { maintenance: c.cloud.maintenance, services, groups, players: networkPlayers(), placeholders: networkPlaceholders() }
+}
+
+/** Placeholders reported by the services (for the proxy's server list and tab list); connected services only. */
+export function networkPlaceholders (): Record<string, string> {
+  const out: Record<string, string> = {}
+  const online = connectedServices()
+  for (const [svc, st] of [...statuses.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    if (!online.has(svc) || Date.now() - st.time > 30_000) continue
+    Object.assign(out, st.placeholders)
+  }
+  return out
+}
+
+/** Asks a service's bridge to do something only it can do (e.g. "perms.*" on the proxy); resolves with {ok, message, data}. */
+export function coreRequest (service: string, op: string, params: Record<string, unknown>, timeoutMs = 15_000): Promise<{ ok: boolean; message: string; data?: any }> {
+  if (!connectedServices().has(service)) return Promise.reject(createError({ statusCode: 409, statusMessage: `${service} is not connected` }))
+  return new Promise((resolve) => {
+    const request = randomUUID()
+    const timer = setTimeout(() => { pending.delete(request); resolve({ ok: false, message: `no answer from ${service} within ${Math.round(timeoutMs / 1000)} s` }) }, timeoutMs)
+    pending.set(request, { resolve, timer })
+    sendTo(service, 'request', { request, op, params })
+  })
 }
 
 /** Pushes the network view to all services when it changed (called by the manager every few seconds). */

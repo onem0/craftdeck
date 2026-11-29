@@ -10,7 +10,7 @@ const en = {
     restartRequired: 'Restart needed for the change to take effect', players: 'Players', version: 'Version', unknown: 'unknown', enabled: 'enabled', disabled: 'disabled',
     open: 'open', closed: 'closed', raw: 'Raw', form: 'Form', back: 'Back', next: 'Next', create: 'Create', server: 'Server', all: 'All'
   },
-  nav: { dashboard: 'Dashboard', cloud: 'Cloud', servers: 'Servers', modules: 'Modules', automation: 'Automation', audit: 'Audit log', settings: 'Settings', updates: 'Updates', logout: 'Log out' },
+  nav: { dashboard: 'Dashboard', cloud: 'Cloud', servers: 'Servers', modules: 'Modules', automation: 'Automation', audit: 'Audit log', settings: 'Settings', updates: 'Updates', proxy: 'Proxy', permissions: 'Permissions', logout: 'Log out' },
   login: { title: 'Log in', password: 'Password', submit: 'Log in', wrong: 'Wrong password' },
   dashboard: {
     services: 'Services running',
@@ -82,6 +82,47 @@ const en = {
       branch: 'The newest commit of a GitHub branch, built on this machine.',
       off: 'No checks.'
     }
+  },
+  setup: {
+    title: 'Set up your network', intro: 'craftdeck creates what your network still needs: a proxy players connect to and a lobby they land in.',
+    proxyTitle: 'No proxy yet', proxyText: 'A Velocity proxy (online mode, modern forwarding) is created and started.',
+    proxyPort: 'Proxy port', portHint: 'Players connect to this port. 25565 is the Minecraft default.', proxyRunning: 'The proxy runs on port {port}. A new port restarts it.',
+    lobbyMemory: 'Lobby memory', lobbyHint: 'A lobby service (Paper) is created from the template lobby/default – more start automatically when it gets full.',
+    eula: 'I accept the Minecraft EULA', permissionsHint: 'Permissions (LuckPerms on every server) can be switched on later on the Permissions page.',
+    start: 'Set up', done: 'Your network is ready', doneText: 'The lobby starts in a moment.', connect: 'Players connect to:',
+    connectHint: 'From the internet you need a port forwarding or a tunnel to this port – the panel itself stays in your LAN/VPN.',
+    finishTitle: 'Finish the setup', finishText: 'Accept the Minecraft EULA to start the lobby – then players can join.', finishTextNoLobby: 'Confirm the Minecraft EULA to finish the setup.',
+    open: 'Open setup', noProxy: 'No proxy configured', noProxyText: 'Players need a proxy to join the network – create the default proxy.',
+    createProxy: 'Create the default proxy', creatingProxy: 'Creating the default proxy …', bootstrapFailed: 'Creating the default proxy failed: {e}'
+  },
+  perms: {
+    title: 'Permissions', on: 'on', off: 'off', overview: 'Overview', groups: 'Groups', users: 'Players', who: 'Who has what', check: 'Check', tracks: 'Tracks',
+    settings: 'LuckPerms for the whole network', enable: 'Network permissions', enableHint: 'craftdeck installs LuckPerms into every service and gives all of them the same storage – the same permissions on every server.',
+    storageType: 'Database', address: 'Address (host:port)', database: 'Database name', username: 'User', credentialsFile: 'Password file',
+    credentialsOk: 'exists (mode 600)', credentialsMissing: 'missing – set a password or create a database', password: 'New password', passwordHint: 'Stored only in the password file (mode 600).',
+    messaging: 'Messaging', sync: 'Sync every … minutes (-1 = off)', container: 'Create a PostgreSQL container (Docker)', containerConfirm: 'Create a PostgreSQL container on 127.0.0.1 for LuckPerms? The settings above are replaced by it.',
+    applyHint: 'Applied on the next start of each service (restart them when it suits you).', checkVersion: 'Check for a newer LuckPerms', latest: 'Newest on Modrinth', use: 'Use {v}',
+    service: 'Service', context: 'Server context', live: 'Running LuckPerms', nextStart: 'next start', noEnv: 'start.sh does not load .craftdeck/env',
+    noProxy: 'No connected proxy with LuckPerms yet – restart the proxy after switching permissions on.',
+    newGroup: 'new group', deleteGroup: 'Delete the group {g}?', weight: 'Weight', prefix: 'Prefix', suffix: 'Suffix', parents: 'Inherits from', memberOf: 'Groups',
+    addGroup: 'add …', node: 'Permission', value: 'Value', server: 'Server', world: 'World', expires: 'Expires', permanent: 'permanent', contexts: 'Contexts',
+    contextHint: 'Server = the group of a service (e.g. lobby, main, proxy). Empty = everywhere.', playerName: 'Player name or UUID', primary: 'primary group',
+    type: 'Type', name: 'Name', inherited: 'inherited', result: 'Result', checkHint: 'Every running service asks its own LuckPerms – the same result everywhere means the same permissions everywhere.',
+    newTrack: 'new track', appendGroup: 'append group …', deleteTrack: 'Delete the track {t}?'
+  },
+  proxyPage: {
+    title: 'Proxy', noBridge: 'The proxy bridge has not connected yet – start the proxy.', serverList: 'Server list', tablist: 'Tab list', maintenance: 'Maintenance', placeholders: 'Placeholders',
+    networkMaintenance: 'Network maintenance', networkMaintenanceHint: 'Only players with the bypass may join.', groupMaintenance: 'Maintenance of groups (their services are closed for others)',
+    bypassPermission: 'Bypass permission', bypassPlayers: 'Bypass list (names or UUIDs)', onePerLine: 'one per line', maintenanceTexts: 'Maintenance texts',
+    kick: 'Kick message', denied: 'Message for a service in maintenance', motdLine1: 'Server list, line 1', motdLine2: 'Server list, line 2',
+    versionText: 'Version text', versionTextMaint: 'Shown instead of the player count during maintenance.', versionTextHint: 'Shown to clients with another version (empty = Velocity default).',
+    variants: 'Server list variants', motdEnabled: 'Set the server list', line1: 'Line 1 (MiniMessage)', line2: 'Line 2', condition: 'Only if placeholder … (optional, "!name" = not)',
+    addVariant: 'Add a variant', conditionHint: 'Variants whose condition holds are shown in turn (or randomly). Placeholders: {online}, {max}, … – see the Placeholders tab.',
+    listOptions: 'Options', mode: 'Change the variant', rotate: 'rotate', random: 'randomly on every ping', rotateSeconds: 'Seconds per variant', maxPlayers: 'Shown max players (0 = unchanged)',
+    hover: 'Player list on hover', hoverLines: 'Own hover lines', hoverLinesHint: 'Empty = the names of the players online.',
+    tablistEnabled: 'Set header and footer', headerFrames: 'Header frames', footerFrames: 'Footer frames', framesHint: 'Several frames are shown in turn: separate them with a line "---".',
+    interval: 'Milliseconds per frame', perGroup: 'Per group (JSON)', perGroupHint: '{"lobby": {"header": ["…"], "footer": ["…"]}} – players on services of that group see these.',
+    preview: 'Preview', placeholdersHint: 'Write {name} in any text above. Built-in ones, and the ones plugins provide through the SDK:', fromPlugins: 'From plugins', currentValue: 'Current value'
   },
   audit: { title: 'Audit log', when: 'Time', who: 'Who', action: 'Action', target: 'Target', more: 'Load older', search: 'Search …' },
   settings: { title: 'Settings', detected: 'Detected', password: 'Password (optional)', passwordOn: 'Password protection enabled', passwordOff: 'No password – access only from LAN/Tailscale (allowlist).', setPassword: 'Set password', newPassword: 'New password (at least 8 characters)', disablePassword: 'Remove password', access: 'Access', port: 'Port', bind: 'Bind (IPs or interfaces)', resolved: 'Current', allowlist: 'IP allowlist (CIDR)', hosts: 'Allowed host names', restartPanel: 'Restart panel', restartHint: 'Bind/port/allowlist apply after a panel restart. Minecraft servers keep running.', token: 'API token (CLI)', tokenHint: 'Stored in {file} (mode 600). Creating a new one invalidates the old one.', rotate: 'Create new', language: 'Language', defaultLang: 'Default panel language', timezone: 'Time zone', stopWarning: 'Default warning time (s)', stopMessage: 'Stop announcement', restartMessage: 'Restart announcement', messageHint: '{server} = name, {seconds} = time left', extra: 'Other tmux sessions (priority)', extraHint: 'e.g. a heavy background job with a low weight. Cores empty = all.', session: 'Session', label: 'Label', oom: 'oom_score_adj' }

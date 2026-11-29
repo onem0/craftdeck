@@ -60,6 +60,20 @@ public interface Craftdeck {
     /** Listens to a channel. */
     void subscribe(String channel, Consumer<NetworkEvent> listener);
 
+    /**
+     * Registers a placeholder for the texts the proxy shows (server list, tab list, maintenance): {@code {name}}.
+     * Names: lower case letters, digits and "_" (prefix them with your plugin, e.g. "myplugin_round"). Values are read
+     * often – keep the supplier cheap. On the proxy the value is read live; values of other services reach the proxy
+     * with the next status update (every few seconds).
+     */
+    void placeholder(String name, java.util.function.Supplier<String> value);
+
+    /** Current value of a placeholder registered anywhere in the network, "" if unknown. */
+    String placeholderValue(String name);
+
+    /** All placeholders known here: local ones (evaluated now) and the ones other services reported. */
+    java.util.Map<String, String> placeholders();
+
     /** The panel presence (settings, actions, status) of a plugin. id: lower case, e.g. "my-plugin". */
     Module module(String id, String displayName);
 

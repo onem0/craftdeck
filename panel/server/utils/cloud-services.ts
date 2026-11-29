@@ -97,10 +97,12 @@ function writeStartSh (s: ServerEntry, task: TaskEntry, _group: GroupEntry | und
     '#!/usr/bin/env bash',
     `# craftdeck service ${s.name} (task ${task.name}) – written by craftdeck before every start; change the task instead.`,
     'cd "$(dirname "$0")"',
+    '# network settings written by craftdeck (e.g. LuckPerms) – group/task env below may override them',
+    '[ -f .craftdeck/env ] && { set -a; . ./.craftdeck/env; set +a; }',
     `export CRAFTDECK_SERVICE=${shq(s.id)} CRAFTDECK_TASK=${shq(task.name)} CRAFTDECK_GROUP=${shq(groups[0]?.name || '')} CRAFTDECK_NODE=${shq(task.node)}`
   ]
   // the proxy's modern forwarding secret (Paper reads it from the environment)
-  if (task.type === 'paper' && proxy) lines.push(`export PAPER_VELOCITY_SECRET="$(cat ${shq(join(proxy.dir, 'forwarding.secret'))})"`)
+  if (task.type === 'paper' && proxy) lines.push(`export PAPER_VELOCITY_SECRET="$(cat ${shq(proxySecretFile(proxy))})"`)
   const env = { ...Object.assign({}, ...groups.map(g => g.env || {})), ...(task.env || {}) } as Record<string, string>
   for (const [k, v] of Object.entries(env)) lines.push(`export ${k}=${shq(v)}`)
   for (const f of task.envFiles) lines.push(`[ -f ${shq(f)} ] && { set -a; . ${shq(f)}; set +a; }`)
@@ -172,6 +174,7 @@ export async function prepareService (task: TaskEntry, job: Job): Promise<Server
     // the craftdeck bridge (Paper) belongs into every service – like CloudNet's bridge module. Always the one this
     // program version ships: a bridge jar that came with a template is replaced.
     installBridge(dir, 'paper', id, job)
+    if (permissionsConfig().enabled) await installLuckPerms(dir, 'paper', id, job)
     writeFileSync(join(dir, 'eula.txt'), '# accepted when the task was created in craftdeck (https://aka.ms/MinecraftEULA)\neula=true\n')
     // server.properties: template + group + task + managed values
     const props: Record<string, string> = {}

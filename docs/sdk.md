@@ -133,6 +133,19 @@ A service may read every scope but only write the network scope and its own scop
 `cd.connected()` to tell whether the node is reachable – while it is not, reads come from the bridge's cache and
 writes fail (`false`).
 
+## Placeholders
+
+Plugins can add placeholders for the proxy's server list, tab list and maintenance texts ([proxy](proxy.md)):
+
+```java
+Craftdeck.get().placeholder("myplugin_round", () -> Integer.toString(round));
+Craftdeck.get().placeholder("myplugin_open", () -> open ? "true" : "");   // usable as a server list condition
+```
+
+Names: lower case letters, digits and `_`, prefixed with your plugin. On the proxy the value is read live; values of
+other services reach the proxy with the next status update (every few seconds). `placeholderValue(name)` and
+`placeholders()` read what is known (also other plugins' placeholders).
+
 ## Velocity: connect guards
 
 A guard can deny any connection the proxy makes – the first server after login, fallbacks, `/hub`, `/server`, SDK

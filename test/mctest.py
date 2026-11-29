@@ -26,7 +26,7 @@ C_CFG = dict(cookie_request=0x00, custom_payload=0x01, disconnect=0x02, finish=0
 S_CFG = dict(client_information=0x00, custom_payload=0x02, finish=0x03, keep_alive=0x04, pong=0x05, known_packs=0x07)
 C_PLAY = dict(add_entity=0x01, block_update=0x08, section_blocks_update=0x56, boss_event=0x09, chunk_batch_finished=0x0B, disconnect=0x20, keep_alive=0x2D,
               login=0x32, ping=0x3E, player_position=0x49, remove_entities=0x4E, set_action_bar=0x59,
-              set_subtitle=0x72, set_title=0x74, start_configuration=0x78, system_chat=0x7C, player_chat=0x42,
+              set_subtitle=0x72, set_title=0x74, start_configuration=0x78, system_chat=0x7C, player_chat=0x42, tab_list=0x7D,
               disguised_chat=0x21)
 S_PLAY = dict(accept_teleport=0x00, attack=0x01, player_action=0x29, use_item_on=0x42, chat_command=0x07, chunk_batch_received=0x0B,
               configuration_ack=0x10, client_tick_end=0x0D, custom_payload=0x16, interact=0x1A, keep_alive=0x1C, move_pos=0x1E, player_loaded=0x2C, pong=0x2D)
@@ -169,6 +169,7 @@ class Client:
         self.entities = {}       # id -> (type, x, y, z)
         self.chat = []           # plain text of all chat/system messages
         self.bossbars = {}       # uuid -> title
+        self.tablist = None      # (header, footer) plain text of the last tab list header/footer
         self.pos = None
         self.blocks = {}         # (x, y, z) -> block state id (from block_update)
         self.server_switches = 0
@@ -433,6 +434,9 @@ class Client:
                 self.chat.append(text)
         elif pid in (C_PLAY["player_chat"], C_PLAY["disguised_chat"]):
             self._event("playerchat", "(player chat)")
+        elif pid == C_PLAY["tab_list"]:
+            self.tablist = (flatten(r.nbt()), flatten(r.nbt()))
+            self._event("tablist", self.tablist)
         elif pid == C_PLAY["set_action_bar"]:
             self._event("actionbar", flatten(r.nbt()))
         elif pid == C_PLAY["set_title"]:
