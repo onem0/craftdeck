@@ -49,7 +49,8 @@ export function setupStatus () {
   const lobby = fallbackGroup()
   const lobbyTask = lobby ? cloud().tasks.find(t => t.groups.includes(lobby.name)) : undefined
   return {
-    done: st.done,
+    // networks that already have a proxy and a fallback group count as set up (no hint, nothing to do)
+    done: st.done || (!!proxy && !!lobby),
     eulaAccepted: !!st.eulaAcceptedAt,
     emptyNetwork: isEmptyNetwork(),
     noProxy: !proxy,
