@@ -560,6 +560,11 @@ export function startUpdateTimer (): void {
       try { applyUpdate({ source: 'system', actor: 'auto-update' }) } catch (e: any) { console.error('[craftdeck] auto-update', e?.message) }
     }
   }
+  // leftovers of interrupted builds/tests (never the cache or the branch mirror)
+  try {
+    const b = programRoot() && join(programRoot()!, 'build')
+    if (b && existsSync(b)) for (const d of readdirSync(b)) if (/^(src|out|smoke|unpack)-/.test(d) && Date.now() - statSync(join(b, d)).mtimeMs > 3600_000) rmSync(join(b, d), { recursive: true, force: true })
+  } catch {}
   // the helper's result arrives a few seconds after this start
   let n = 0
   const early = setInterval(() => { try { recordUpdateResult() } catch {} if (++n >= 60) clearInterval(early) }, 5000)
