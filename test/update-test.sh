@@ -22,6 +22,7 @@ ok() { PASS=$((PASS+1)); echo "OK   $*"; }
 bad() { FAIL=$((FAIL+1)); echo "FAIL $*"; }
 check() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$name"; else bad "$name"; fi; }
 cdu() { CRAFTDECK_HOME="$HOME_T" CRAFTDECK_URL="http://127.0.0.1:$PORT" node "$PREFIX/current/panel/cli/craftdeck.mjs" "$@"; }
+cdt() { local t="$1"; shift; CRAFTDECK_HOME="$HOME_T" CRAFTDECK_URL="http://127.0.0.1:$PORT" timeout "$t" node "$PREFIX/current/panel/cli/craftdeck.mjs" "$@"; }
 vid() { cdu version --json | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["id"])'; }
 jq1() { python3 -I -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 lobby_pid() { cdu cloud service list --json | jq1 '([str(x.get("pid") or "") for x in d if x.get("task")=="Lobby" and x.get("state")=="running"] or [""])[0]'; }
@@ -55,7 +56,7 @@ step_source() {
   cdu update check | sed -n '1,12p'
   check "update B offered" bash -c "$(declare -f cdu); cdu update status --json | grep -q '\"id\": \"$(pkgver)+$b\"'"
   local pid; pid="$(lobby_pid)"
-  timeout 900 cdu update apply | tail -n 6
+  cdt 900 update apply | tail -n 6
   check "B is running" test "$(vid)" = "$(pkgver)+$b"
   check "the service kept running (same pid $pid)" test "$(lobby_pid)" = "$pid"
   check "last result ok" bash -c "$(declare -f cdu); cdu update status --json | grep -q '\"ok\": true'"
@@ -63,7 +64,7 @@ step_source() {
 }
 
 step_bridges() {
-  timeout 600 cdu update rolling Lobby | tail -n 5
+  cdt 600 update rolling Lobby | tail -n 5
   check "all bridges current after the rolling replace" bash -c "$(declare -f cdu); ! cdu update bridges | grep -q outdated"
   check "a service is running" test -n "$(lobby_pid)"
 }
@@ -73,7 +74,7 @@ step_broken() {
   printf '\nexport const BROKEN = (\n' >> "$SRC/panel/server/utils/version.ts"
   commit "test: broken build" >/dev/null
   cdu update check >/dev/null
-  timeout 900 cdu update apply 2>&1 | tail -n 3
+  cdt 900 update apply 2>&1 | tail -n 3
   check "a broken build is not installed (still $before)" test "$(vid)" = "$before"
   check "the current version is unchanged" test "$(basename "$(readlink "$PREFIX/current")")" = "$before"
   (cd "$SRC" && git reset -q --hard HEAD~1)
@@ -94,7 +95,7 @@ open(p, "w").write(s)
 PY
   local d; d="$(commit "test: crash after restart")"
   cdu update check >/dev/null
-  timeout 900 cdu update apply 2>&1 | tail -n 3
+  cdt 900 update apply 2>&1 | tail -n 3
   check "D was rolled back automatically (running $before again)" test "$(vid)" = "$before"
   check "result: failed + rolled back + database restored" bash -c "$(declare -f cdu); cdu update status --json | python3 -I -c 'import json,sys; r=json.load(sys.stdin)[\"lastResult\"]; sys.exit(0 if (not r[\"ok\"]) and r[\"rolledBack\"] and r[\"restoredDb\"] and r[\"to\"].endswith(\"$d\") else 1)'"
   check "the database schema is the old one again" bash -c "$(declare -f cdu); cdu api GET /updates >/dev/null && node -e \"const {DatabaseSync}=require('node:sqlite'); const db=new DatabaseSync('$HOME_T/data/craftdeck.db',{readOnly:true}); process.exit(db.prepare('PRAGMA table_info(settings)').all().some(c=>c.name==='update_test')?1:0)\""
@@ -112,9 +113,9 @@ step_ui() {
 
 step_rollback() {
   local cur prev; cur="$(vid)"; prev="$(cdu update status --json | jq1 'd["previous"]')"
-  timeout 300 cdu update rollback | tail -n 2
+  cdt 300 update rollback | tail -n 2
   check "rollback to the previous version ($prev)" test "$(vid)" = "$prev"
-  timeout 300 cdu update apply "$cur" | tail -n 2
+  cdt 300 update apply "$cur" | tail -n 2
   check "back to $cur (installed version, no rebuild)" test "$(vid)" = "$cur"
 }
 
@@ -137,10 +138,10 @@ step_release() {
   # tampered package: one byte changed -> sha256 mismatch
   python3 -I -c "import sys; p=sys.argv[1]; b=bytearray(open(p,'rb').read()); b[-100]^=1; open(p,'wb').write(b)" "$BASE/gh/assets/craftdeck-$v.tar.gz"
   local before; before="$(vid)"
-  timeout 300 cdu update apply 2>&1 | tail -n 2
+  cdt 300 update apply 2>&1 | tail -n 2
   check "a tampered release is rejected (still $before)" test "$(vid)" = "$before"
   cp "$BASE/gh/assets/good.tar.gz" "$BASE/gh/assets/craftdeck-$v.tar.gz"
-  timeout 300 cdu update apply | tail -n 2
+  cdt 300 update apply | tail -n 2
   check "release $v is running" test "$(vid)" = "$v"
   check "the service kept running" test "$(lobby_pid)" = "$pid"
   tmux kill-session -t "=$SVC-gh" 2>/dev/null

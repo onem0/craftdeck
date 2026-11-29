@@ -204,10 +204,12 @@ function runBuild (cmd: string, args: string[], opts: { cwd: string; env: Record
       // node/npx/pnpm next to the running node (systemd services often have no nvm in PATH)
       { cwd: opts.cwd, env: { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH || '/usr/local/bin:/usr/bin:/bin'}`, ...opts.env }, stdio: ['ignore', 'pipe', 'pipe'] })
     const tail: string[] = []
+    const errors: string[] = []
     const onData = (d: Buffer) => {
       for (const l of d.toString().split('\n')) {
         if (!l.trim()) continue
         tail.push(l); if (tail.length > 30) tail.shift()
+        if (/\b(ERROR|error TS\d+|Error:|error:|FAILED|not found)\b/.test(l) && !/^\s+at /.test(l) && errors.length < 6) errors.push(l.trim())
         if (/^(== |OK: |✔|ERROR|Error|error|warning)/.test(l.trim())) jobLog(job, l.trim().slice(0, 300))
       }
     }
@@ -217,7 +219,7 @@ function runBuild (cmd: string, args: string[], opts: { cwd: string; env: Record
     p.on('close', (code) => {
       clearTimeout(timer)
       if (code === 0) resolve()
-      else reject(createError({ statusCode: 500, statusMessage: `build failed (exit ${code}): ${tail.slice(-6).join(' | ').slice(0, 900)}` }))
+      else reject(createError({ statusCode: 500, statusMessage: `build failed (exit ${code}): ${(errors.length ? errors : tail.filter(l => !/^\s+at /.test(l)).slice(-6)).join(' | ').slice(0, 900)}` }))
     })
     p.on('error', e => { clearTimeout(timer); reject(e) })
   })
