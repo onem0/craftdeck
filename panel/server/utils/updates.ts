@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 export interface UpdateCommit { sha: string; short: string; date: string; subject: string }
 export interface AvailableUpdate {
@@ -201,7 +201,8 @@ function runBuild (cmd: string, args: string[], opts: { cwd: string; env: Record
   return new Promise((resolve, reject) => {
     const scoped = !!process.env.INVOCATION_ID
     const p = spawn(scoped ? 'systemd-run' : cmd, scoped ? ['--user', '--scope', '--quiet', '--collect', '--', cmd, ...args] : args,
-      { cwd: opts.cwd, env: { ...process.env, ...opts.env }, stdio: ['ignore', 'pipe', 'pipe'] })
+      // node/npx/pnpm next to the running node (systemd services often have no nvm in PATH)
+      { cwd: opts.cwd, env: { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH || '/usr/local/bin:/usr/bin:/bin'}`, ...opts.env }, stdio: ['ignore', 'pipe', 'pipe'] })
     const tail: string[] = []
     const onData = (d: Buffer) => {
       for (const l of d.toString().split('\n')) {
@@ -300,7 +301,10 @@ async function smokeTest (dir: string, id: string, root: string, job: Job): Prom
   copyFileSync(CONFIG_FILE, join(home, 'config.json'))
   useDb().exec(`VACUUM INTO '${join(home, 'data', 'craftdeck.db').replace(/'/g, "''")}'`)
   const port = await freePort()
-  const p = spawn(process.execPath, [join(dir, 'panel', 'bin', 'server.mjs')], {
+  // in its own scope like the builds: the panel service has a small memory limit
+  const scoped = !!process.env.INVOCATION_ID
+  const cmd = [process.execPath, join(dir, 'panel', 'bin', 'server.mjs')]
+  const p = spawn(scoped ? 'systemd-run' : cmd[0]!, scoped ? ['--user', '--scope', '--quiet', '--collect', '--', ...cmd] : cmd.slice(1), {
     env: { ...process.env, CRAFTDECK_HOME: home, CRAFTDECK_PORT: String(port), CRAFTDECK_BIND: '127.0.0.1', CRAFTDECK_SMOKE: '1', NODE_ENV: 'production', INVOCATION_ID: '' },
     stdio: ['ignore', 'pipe', 'pipe']
   })
