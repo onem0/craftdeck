@@ -82,6 +82,7 @@ async function tick (): Promise<void> {
       }
       restartDue.delete(s.id)
       audit(SYSTEM, kind === 'clean' ? 'service.stopped' : 'service.crash', s.id, { restart, why })
+      emit(kind === 'clean' ? 'service.stopped' : 'service.crashed', { service: s.id, task: s.task || '', group: s.group || '', restart, why })
       if (restart) { times.push(Date.now()); crashLog.set(s.id, times) }
       if (s.dynamic) {
         setTransient(s.id, kind === 'clean' ? null : 'crashed')
@@ -171,11 +172,17 @@ async function tick (): Promise<void> {
 /** Overview for the API/UI. */
 export function cloudOverview () {
   const c = getConfig()
-  const services = c.servers.filter(s => s.task).map(s => ({
-    id: s.id, name: s.name, task: s.task, group: s.group, node: s.node || 'local', dynamic: !!s.dynamic, dir: s.dir,
-    port: s.port, state: serviceState(s), desired: s.desired || 'stopped', players: playersOnService(s.id), busy: serviceOps.has(s.id),
-    createdAt: s.createdAt || null, pid: javaPid(s.dir)
-  }))
+  const services = c.servers.filter(s => s.task).map((s) => {
+    const pid = javaPid(s.dir)
+    const ps = pid ? procStats(pid) : null
+    const st = serviceStatus(s.id)?.server
+    return {
+      id: s.id, name: s.name, task: s.task, group: s.group, node: s.node || 'local', dynamic: !!s.dynamic, dir: s.dir, type: s.type,
+      port: s.port, state: serviceState(s), desired: s.desired || 'stopped', players: playersOnService(s.id), busy: serviceOps.has(s.id),
+      createdAt: s.createdAt || null, pid, rssMb: ps?.rssMb ?? null, uptimeS: ps?.uptimeS ?? null,
+      maxPlayers: typeof st?.maxPlayers === 'number' ? st.maxPlayers : null, tps: Array.isArray(st?.tps) ? Number(st.tps[0]) : null
+    }
+  })
   return {
     maintenance: c.cloud.maintenance,
     proxyRunning: proxyRunning(),

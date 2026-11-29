@@ -64,6 +64,12 @@ public final class SdkRuntime implements Craftdeck {
         t.setDaemon(true);
         return t;
     });
+    // admin requests of the proxy (/cloud) may take a while (exec, jobs) – own threads, never the stream threads
+    private final java.util.concurrent.ExecutorService adminExec = Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "craftdeck-admin");
+        t.setDaemon(true);
+        return t;
+    });
     private final String api, token;
     private volatile String serviceName, task;
     private volatile List<String> groups = List.of();
@@ -136,6 +142,7 @@ public final class SdkRuntime implements Craftdeck {
             }
         }
         exec.shutdownNow();
+        adminExec.shutdownNow();
         saveCache();
         Craftdeck.Holder.set(null);
     }
@@ -602,6 +609,35 @@ public final class SdkRuntime implements Craftdeck {
     public Module module(String id, String displayName) {
         if (!id.matches("[a-z0-9][a-z0-9_-]{0,47}")) throw new IllegalArgumentException("module id: lower case letters, digits, - and _");
         return modules.computeIfAbsent(id, k -> new ModuleImpl(k, displayName));
+    }
+
+    /**
+     * Internal (proxy bridge): an in-game admin request (POST /sdk/admin). Never throws: completes with the parsed
+     * answer, or with {"status": code, "error": message} when the node refuses it or is not reachable.
+     */
+    public CompletableFuture<Map<String, Object>> admin(Map<String, Object> body, int timeoutSeconds) {
+        return CompletableFuture.supplyAsync(() -> {
+            if (!configured()) return Map.<String, Object>of("status", 0, "error", "this proxy is not managed by a craftdeck node");
+            try {
+                HttpRequest r = req("/sdk/admin").timeout(Duration.ofSeconds(timeoutSeconds)).header("content-type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(gson.toJson(body))).build();
+                HttpResponse<String> res = http.send(r, HttpResponse.BodyHandlers.ofString());
+                String b = res.body() == null ? "" : res.body().trim();
+                Map<String, Object> m = b.startsWith("{") ? gson.fromJson(b, MAP) : new LinkedHashMap<>();
+                if (res.statusCode() >= 300) {
+                    Object msg = m.get("statusMessage") != null ? m.get("statusMessage") : m.get("message");
+                    Map<String, Object> err = new LinkedHashMap<>();
+                    err.put("status", res.statusCode());
+                    err.put("error", msg != null ? String.valueOf(msg) : "HTTP " + res.statusCode());
+                    return err;
+                }
+                return m;
+            } catch (java.net.http.HttpTimeoutException e) {
+                return Map.<String, Object>of("status", 0, "error", "the panel did not answer in time");
+            } catch (Exception e) {
+                return Map.<String, Object>of("status", 0, "error", "panel not reachable (" + e.getClass().getSimpleName() + ")");
+            }
+        }, adminExec);
     }
 
     /** Reports an event of this platform to the node (e.g. player joins on the proxy). */

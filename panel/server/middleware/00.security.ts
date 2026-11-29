@@ -39,7 +39,8 @@ export default defineEventHandler((event) => {
   }
   if (bearer) {
     if (!safeEqual(bearer, readToken())) throw createError({ statusCode: 401, statusMessage: 'Invalid API token' })
-    event.context.craftdeck = { source: getHeader(event, 'x-craftdeck-client') === 'cli' ? 'cli' : 'api', ip }
+    const client = getHeader(event, 'x-craftdeck-client')
+    event.context.craftdeck = { source: client === 'cli' ? 'cli' : client === 'ingame' ? 'ingame' : 'api', ip }
     return
   }
 

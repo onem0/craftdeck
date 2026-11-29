@@ -80,6 +80,41 @@ export function registerSdkRoutes (): void {
     return { ok: true }
   })
 
+  route('POST', '/sdk/admin', 'SDK (proxy services only): an in-game admin action of /cloud (body: actor {kind: player|console, name}, op request {method, path, query, body} | exec {args[]} | audit {action, target, ok, message}, command) – recorded in the audit log', async (event) => {
+    adminProxy(event)
+    const b = await body<{ actor: unknown; op: string; method?: string; path?: string; query?: unknown; body?: unknown; args?: string[]; command?: string; action?: string; target?: string; ok?: boolean; message?: string; timeoutSeconds?: number }>(event)
+    const actor = ingameActor(b.actor)
+    const who: Actor = { source: 'ingame', actor: actorLabel(actor) }
+    const command = typeof b.command === 'string' ? b.command.slice(0, 300) : undefined
+    if (b.op === 'request') {
+      const r = await ingameRequest(actor, String(b.method || 'GET'), String(b.path || ''), b.query, b.body)
+      if (String(b.method || 'GET').toUpperCase() !== 'GET') {
+        const msg = r.status >= 300 ? String((r.data as any)?.statusMessage || (r.data as any)?.message || r.status).slice(0, 300) : undefined
+        audit(who, 'ingame.command', b.target ? String(b.target).slice(0, 80) : String(b.path), { command, method: b.method, path: b.path }, r.status < 300, msg)
+      }
+      return r
+    }
+    if (b.op === 'exec') {
+      const args = Array.isArray(b.args) ? b.args.map(String) : []
+      try {
+        const r = await ingameExec(actor, args, Math.min(Math.max(Number(b.timeoutSeconds) || 60, 5), 300) * 1000)
+        audit(who, 'ingame.exec', args.slice(0, 3).join(' '), { args }, r.ok, r.timedOut ? 'timed out' : r.ok ? undefined : `exit ${r.code}`)
+        return r
+      } catch (e: any) {
+        audit(who, 'ingame.exec', args.slice(0, 3).join(' '), { args }, false, String(e?.statusMessage || e?.message || e).slice(0, 300))
+        throw e
+      }
+    }
+    if (b.op === 'audit') {
+      // actions the proxy does itself (sending players, notifications) – only recorded here
+      const action = String(b.action || '')
+      if (!/^[a-z][a-z.-]{1,40}$/.test(action)) throw createError({ statusCode: 400, statusMessage: 'action' })
+      audit(who, 'ingame.' + action, b.target ? String(b.target).slice(0, 80) : null, { command }, b.ok !== false, b.message ? String(b.message).slice(0, 300) : undefined)
+      return { ok: true }
+    }
+    throw createError({ statusCode: 400, statusMessage: 'op: request|exec|audit' })
+  })
+
   route('POST', '/sdk/bye', 'SDK: the service shuts down', (event) => {
     sdkService(event)
     return { ok: true }

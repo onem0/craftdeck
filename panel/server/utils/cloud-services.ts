@@ -237,8 +237,10 @@ export async function startService (s: ServerEntry, job: Job): Promise<void> {
     provisionService(s) // fresh SDK token for the bridge plugin
     rmSync(join(s.dir, '.craftdeck', 'last-exit'), { force: true })
     setTransient(s.id, 'starting')
+    emit('service.starting', { service: s.id, task: s.task || '', group: s.group || '' })
     await startServer(s, job)
     setTransient(s.id, null)
+    emit('service.online', { service: s.id, task: s.task || '', group: s.group || '' })
   } catch (e) {
     setTransient(s.id, null)
     throw e
@@ -255,6 +257,7 @@ export async function stopService (s: ServerEntry, job: Job, opts: { warnSeconds
     setTransient(s.id, 'stopping')
     await stopServer(s, job, { warnSeconds: opts.warnSeconds })
     setTransient(s.id, null)
+    emit('service.stopped', { service: s.id, task: s.task || '', group: s.group || '' })
     if (s.dynamic && !opts.keep) await removeDynamic(s, job, true)
   } finally {
     setTransient(s.id, null)
