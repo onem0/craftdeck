@@ -1,16 +1,26 @@
-// Runs once when the panel starts: database, scheduler, cloud manager, autostart after a reboot.
+// Runs once when the panel starts: database, scheduler, cloud manager, updater, autostart after a reboot.
+// CRAFTDECK_SMOKE=1 (the updater's smoke test of a new build): only the database and the API – no manager,
+// no scheduler, no autostart, nothing that could touch a server.
 import { readFileSync } from 'node:fs'
 
 export default defineNitroPlugin(() => {
+  const smoke = process.env.CRAFTDECK_SMOKE === '1'
   try {
     ensureHome()
     useDb()
-    readToken() // creates ~/.craftdeck/api-token (600) on the first start
-    startScheduler()
-    startCloudManager()
-    autostartAfterBoot().catch(e => console.error('[craftdeck] autostart', e))
-    console.log(`[craftdeck] panel ${PANEL_VERSION} ready – home ${CRAFTDECK_HOME}`)
-  } catch (e) {
+    getConfig()
+    readToken() // creates the api-token (600) on the first start
+    if (!smoke) {
+      recordUpdateResult()
+      startScheduler()
+      startCloudManager()
+      startUpdateTimer()
+      autostartAfterBoot().catch(e => console.error('[craftdeck] autostart', e))
+    }
+    markStartup(true)
+    console.log(`[craftdeck] panel ${buildInfo().id} ready – home ${CRAFTDECK_HOME}${smoke ? ' (smoke test)' : ''}`)
+  } catch (e: any) {
+    markStartup(false, e?.message || String(e))
     console.error('[craftdeck] startup failed', e)
   }
 })

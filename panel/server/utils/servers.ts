@@ -227,6 +227,7 @@ export async function startServer (s: ServerEntry, job: Job): Promise<void> {
   setDesired(s.id, 'running')
   if (javaPid(s.dir)) { jobLog(job, `${s.name} is already running`); return }
   if (!existsSync(join(s.dir, 'start.sh'))) throw new Error(`${s.dir}/start.sh is missing`)
+  applyPendingBridge(s, job)
   await tmuxNewSession(s.tmux, s.dir)
   await tmuxSend(s.tmux, `cd ${shellQuote(s.dir)} && ./start.sh`)
   jobLog(job, `Starting ${s.name} in tmux session "${s.tmux}" …`)

@@ -10,7 +10,7 @@ const en = {
     restartRequired: 'Restart needed for the change to take effect', players: 'Players', version: 'Version', unknown: 'unknown', enabled: 'enabled', disabled: 'disabled',
     open: 'open', closed: 'closed', raw: 'Raw', form: 'Form', back: 'Back', next: 'Next', create: 'Create', server: 'Server', all: 'All'
   },
-  nav: { dashboard: 'Dashboard', cloud: 'Cloud', servers: 'Servers', modules: 'Modules', automation: 'Automation', audit: 'Audit log', settings: 'Settings', logout: 'Log out' },
+  nav: { dashboard: 'Dashboard', cloud: 'Cloud', servers: 'Servers', modules: 'Modules', automation: 'Automation', audit: 'Audit log', settings: 'Settings', updates: 'Updates', logout: 'Log out' },
   login: { title: 'Log in', password: 'Password', submit: 'Log in', wrong: 'Wrong password' },
   dashboard: {
     services: 'Services running',
@@ -55,6 +55,34 @@ const en = {
     providers: 'Provided by', refused: '{p} also offers this module but is not a provider – its registration was refused. Allow it only if you trust the plugins of that task.', allow: 'Allow'
   },
   auto: { title: 'Automation', new: 'New rule', trigger: 'Trigger', at: 'Date/time', cron: 'Recurring (cron)', actions: 'Actions', addAction: 'Add action', nextRun: 'Next run', lastRun: 'Last run', result: 'Result', runNow: 'Run now', catchUp: 'Catch up a missed run (panel was off)', missed: 'missed on {d}', enable: 'Enable', disable: 'Disable', deleteConfirm: 'Delete rule "{name}"?', types: { command: 'Console command', broadcast: 'Message to everyone', restart: 'Restart (with warning)', start: 'Start', stop: 'Stop', module: 'Module action' }, warnSeconds: 'Warning (s)', message: 'Message', module: 'Module', moduleAction: 'Action' },
+  selfUpdate: {
+    title: 'Updates', checkNow: 'Check now', installed: 'Installed', version: 'Version', channel: 'Channel', lastCheck: 'Last check', never: 'never', service: 'Service',
+    available: 'Update available: {v}', upToDate: 'craftdeck is up to date', nothing: 'No update on this channel.', off: 'Updates are switched off.',
+    skippedHint: '{v} was skipped – a newer one will be offered again.', diverged: 'history diverged', checkFailed: 'Check failed',
+    newRelease: 'Release {v} – see the notes.', newCommits: '{n} new commit(s) – latest: {s}',
+    applyRestart: 'Update & restart', details: 'Details', later: 'Later', skip: 'Skip this version', apply: 'Update', rollback: 'Rollback',
+    applyHint: 'Builds or downloads the version, verifies it, tests it, switches and restarts only the panel. Minecraft services keep running; on a failed health check it goes back automatically.',
+    installing: 'Installing {v} …', restarting: 'The panel restarts …', working: 'Update running', failed: 'Update failed', servicesKeepRunning: 'Minecraft services keep running.',
+    nowRunning: 'craftdeck {v} is running', failedBack: 'Update failed – back on {v}', noAnswer: 'The panel did not answer with the new version within 4 minutes.',
+    lastOk: 'Last update {from} → {to} succeeded', lastFailed: 'Update {from} → {to} failed and was rolled back', dbRestored: 'database restored from the snapshot',
+    notManaged: 'Updates are not available for this installation', notManagedHint: 'craftdeck is not installed with a versions folder (e.g. a development build). Install it with scripts/install.sh to use updates – see docs/updates.md.',
+    bridges: 'Bridge plugins', bridgesHint: 'The bridge in each service compared with the one this craftdeck version ships. Jars are only swapped while a server is stopped; static services are never restarted without you.',
+    state: 'Bridge', players: 'Players', restartNow: 'Restart now', swapNow: 'Swap now', onRestart: 'On next restart', onRestartSet: 'swap on next restart',
+    rolling: 'Replace {task} (rolling)', rollingConfirm: 'Replace the services of {task} with fresh ones that run the new bridge? Empty services go first; a new service starts before an old one stops; players get the usual warning.',
+    bridgeNowConfirm: 'Restart {s} now to swap its bridge? {n} player(s) online – they get the usual warning.',
+    bridgeState: { current: 'current', outdated: 'outdated', missing: 'missing', unknown: 'unknown' },
+    versions: 'Installed versions', current: 'current', previous: 'previous', rollbackTo: 'Switch to', rollbackConfirm: 'Switch to {v} and restart the panel? (The database is kept.)',
+    settings: 'Update settings', sourceDir: 'Local git checkout', branch: 'Branch', interval: 'Check every … minutes (0 = only manually)',
+    autoInstall: 'Install panel updates automatically', autoInstallHint: 'Only inside the time window, only the panel – bridges and services are never restarted automatically.',
+    window: 'Time window (HH:MM-HH:MM)', prerelease: 'Offer pre-releases', keep: 'Installed versions to keep', repoHint: 'Default: the repository this build comes from ({r}).',
+    channels: { release: 'Releases (GitHub)', source: 'Local source (git)', branch: 'Branch (GitHub)', off: 'Off' },
+    channelHint: {
+      release: 'Published releases; the package is verified with SHA256SUMS.',
+      source: 'Every new commit on the branch of a local checkout is an update; it is built on this machine. Uncommitted changes do not count.',
+      branch: 'The newest commit of a GitHub branch, built on this machine.',
+      off: 'No checks.'
+    }
+  },
   audit: { title: 'Audit log', when: 'Time', who: 'Who', action: 'Action', target: 'Target', more: 'Load older', search: 'Search …' },
   settings: { title: 'Settings', detected: 'Detected', password: 'Password (optional)', passwordOn: 'Password protection enabled', passwordOff: 'No password – access only from LAN/Tailscale (allowlist).', setPassword: 'Set password', newPassword: 'New password (at least 8 characters)', disablePassword: 'Remove password', access: 'Access', port: 'Port', bind: 'Bind (IPs or interfaces)', resolved: 'Current', allowlist: 'IP allowlist (CIDR)', hosts: 'Allowed host names', restartPanel: 'Restart panel', restartHint: 'Bind/port/allowlist apply after a panel restart. Minecraft servers keep running.', token: 'API token (CLI)', tokenHint: 'Stored in {file} (mode 600). Creating a new one invalidates the old one.', rotate: 'Create new', language: 'Language', defaultLang: 'Default panel language', timezone: 'Time zone', stopWarning: 'Default warning time (s)', stopMessage: 'Stop announcement', restartMessage: 'Restart announcement', messageHint: '{server} = name, {seconds} = time left', extra: 'Other tmux sessions (priority)', extraHint: 'e.g. a heavy background job with a low weight. Cores empty = all.', session: 'Session', label: 'Label', oom: 'oom_score_adj' }
 }

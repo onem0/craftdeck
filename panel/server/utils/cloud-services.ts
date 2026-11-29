@@ -51,8 +51,13 @@ function nextId (task: TaskEntry): { id: string; index: number } {
   throw new Error('too many services')
 }
 
-/** tmux session of a service: "cd-<id>" for the default home, with a short suffix for other homes (several nodes on one machine). */
+/**
+ * tmux session of a service: "<tmuxPrefix>-<id>" when the node sets a prefix, otherwise "cd-<id>" for the default home
+ * and "cd<hash>-<id>" for other homes (several nodes on one machine never share session names).
+ */
 export function tmuxName (id: string): string {
+  const prefix = cloud().nodes[0]?.tmuxPrefix
+  if (prefix && /^[a-z0-9][a-z0-9_-]{0,15}$/i.test(prefix)) return `${prefix}-${id}`
   const def = join(homedir(), '.craftdeck')
   if (CRAFTDECK_HOME === def) return `cd-${id}`
   return `cd${createHash('sha1').update(CRAFTDECK_HOME).digest('hex').slice(0, 4)}-${id}`
@@ -164,13 +169,9 @@ export async function prepareService (task: TaskEntry, job: Job): Promise<Server
         symlinkSync(join(jar.runtime, d), p)
       }
     }
-    // the craftdeck bridge (Paper) belongs into every service – like CloudNet's bridge module
-    const bridgeDir = join(CRAFTDECK_HOME, 'bridge')
-    mkdirSync(join(dir, 'plugins'), { recursive: true })
-    if (existsSync(bridgeDir) && !readdirSync(join(dir, 'plugins')).some(f => /^CraftdeckBridge.*\.jar$/i.test(f))) {
-      const jarName = readdirSync(bridgeDir).filter(f => /^CraftdeckBridge-.*\.jar$/.test(f)).sort().pop()
-      if (jarName) { linkOrCopy(join(bridgeDir, jarName), join(dir, 'plugins', jarName)); jobLog(job, `bridge plugin ${jarName} added`) }
-    }
+    // the craftdeck bridge (Paper) belongs into every service – like CloudNet's bridge module. Always the one this
+    // program version ships: a bridge jar that came with a template is replaced.
+    installBridge(dir, 'paper', id, job)
     writeFileSync(join(dir, 'eula.txt'), '# accepted when the task was created in craftdeck (https://aka.ms/MinecraftEULA)\neula=true\n')
     // server.properties: template + group + task + managed values
     const props: Record<string, string> = {}

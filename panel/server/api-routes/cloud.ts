@@ -17,7 +17,7 @@ export function registerCloudRoutes (): void {
 
   route('GET', '/cloud/nodes', 'Nodes with RAM budget and use', () => cloud().nodes.map(n => ({ ...n, usage: nodeUsageMb(n.id) })))
 
-  route('PUT', '/cloud/nodes/:id', 'Change a node (body: name, address, ramBudgetMb, portRange, rconPortRange, maxServices, servicesDir)', async (event, p) => {
+  route('PUT', '/cloud/nodes/:id', 'Change a node (body: name, address, ramBudgetMb, portRange, rconPortRange, maxServices, servicesDir, tmuxPrefix)', async (event, p) => {
     const cur = getNode(p.id!)
     const n = validateNode(cur, await body<Partial<NodeEntry>>(event))
     updateConfig(c => { c.cloud.nodes = c.cloud.nodes.map(x => x.id === n.id ? n : x) })

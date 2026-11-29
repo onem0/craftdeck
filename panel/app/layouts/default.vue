@@ -18,12 +18,14 @@
       </template>
     </UDashboardSidebar>
     <slot />
+    <UpdateBanner />
   </UDashboardGroup>
 </template>
 
 <script setup lang="ts">
 const { t } = useT()
 const { post } = useApi()
+const { status: updates } = useUpdates()
 const passwordEnabled = ref(false)
 onMounted(async () => {
   try { passwordEnabled.value = (await $fetch<{ passwordEnabled: boolean }>('/api/v1/auth/status')).passwordEnabled } catch {}
@@ -35,6 +37,7 @@ const items = computed(() => [[
   { label: t('nav.modules'), icon: 'i-lucide-puzzle', to: '/modules' },
   { label: t('nav.automation'), icon: 'i-lucide-calendar-clock', to: '/automation' },
   { label: t('nav.audit'), icon: 'i-lucide-scroll-text', to: '/audit' },
+  { label: t('nav.updates'), icon: 'i-lucide-arrow-up-circle', to: '/updates', badge: updates.value?.available ? '1' : updates.value?.bridges?.some((b: any) => b.state === 'outdated') ? '!' : undefined },
   { label: t('nav.settings'), icon: 'i-lucide-settings', to: '/settings' }
 ]])
 async function logout () {

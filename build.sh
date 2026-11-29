@@ -14,7 +14,7 @@ MC_VERSION="${MC_VERSION:-26.3}"
 VELOCITY_VERSION="${VELOCITY_VERSION:-4.3.1}"
 SDK_VERSION="$(sed -nE 's/^version=(.*)$/\1/p' sdk/version.properties)"
 UA="craftdeck-build/0.2"
-CACHE="$PWD/.cache"
+CACHE="${CRAFTDECK_BUILD_CACHE:-$PWD/.cache}"
 mkdir -p dist sdk/dist "$CACHE"
 
 fill_download() { # $1 project, $2 version, $3 target file
@@ -61,6 +61,27 @@ build_sdk() {
   echo "OK: sdk/dist/craftdeck-sdk-$SDK_VERSION.jar"
 }
 
+# Fingerprint of a bridge: sha256 over its sources (and the SDK's), independent of compiler and build time.
+# It goes into the jar (craftdeck-build.properties) and dist/bridges.json; the panel compares it with the bridge jars
+# of the services to show which ones are outdated.
+fingerprint() { # dirs/files ...
+  find "$@" -type f | LC_ALL=C sort | while read -r f; do printf '%s %s\n' "$f" "$(sha256sum < "$f" | cut -d' ' -f1)"; done | sha256sum | cut -c1-16
+}
+
+bridges_json() {
+  python3 -I - "$@" <<'PY'
+import json, os, sys
+out = {}
+for spec in sys.argv[1:]:
+    platform, name, fp = spec.split(":")
+    out[platform] = {"file": name, "fingerprint": fp}
+f = "dist/bridges.json"
+cur = json.load(open(f)) if os.path.exists(f) else {}
+cur.update(out)
+json.dump(cur, open(f, "w"), indent=2)
+PY
+}
+
 build_bridge() { # $1 paper|velocity
   local dir="bridge/$1" cls ver name
   cls="$(mktemp -d)"
@@ -76,10 +97,13 @@ build_bridge() { # $1 paper|velocity
     [ -f "$cls/velocity-plugin.json" ] || { echo "velocity-plugin.json missing" >&2; exit 1; }
   fi
   [ -d "$dir/src/main/resources" ] && cp -r "$dir/src/main/resources/." "$cls/"
+  local fp; fp="$(fingerprint sdk/src sdk/version.properties "$dir/src")"
+  printf 'component=bridge-%s\nversion=%s\nfingerprint=%s\n' "$1" "$ver" "$fp" > "$cls/craftdeck-build.properties"
   rm -f "dist/$name"
   jar cf "dist/$name" -C "$cls" .
   rm -rf "$cls"
-  echo "OK: dist/$name"
+  bridges_json "$1:$name:$fp"
+  echo "OK: dist/$name (fingerprint $fp)"
 }
 
 targets=("$@")

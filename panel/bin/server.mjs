@@ -10,7 +10,9 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 
-const here = dirname(fileURLToPath(import.meta.url))
+const here = dirname(fileURLToPath(import.meta.url)) // real path (symlinks like <root>/current are resolved)
+// the program version folder (panel/, dist/, build.json) – the panel finds its bridge jars and build info there
+process.env.CRAFTDECK_PROGRAM_DIR = join(here, '..', '..')
 const home = process.env.CRAFTDECK_HOME || join(homedir(), '.craftdeck')
 const cfgFile = join(home, 'config.json')
 const cfg = existsSync(cfgFile) ? JSON.parse(readFileSync(cfgFile, 'utf8')) : {}

@@ -120,6 +120,11 @@ export function validateNode (cur: NodeEntry, b: Partial<NodeEntry>): NodeEntry 
     if (!d.startsWith('/')) bad('servicesDir: absolute path')
     n.servicesDir = d
   }
+  if (b.tmuxPrefix !== undefined) {
+    const t = String(b.tmuxPrefix || '')
+    if (t && !/^[a-z0-9][a-z0-9_-]{0,15}$/i.test(t)) bad('tmuxPrefix: letters, digits, "-" or "_" (max 16)')
+    n.tmuxPrefix = t || undefined
+  }
   return n
 }
 

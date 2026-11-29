@@ -3,7 +3,7 @@
 // the servers' own files (server.properties, YAML/TOML configs, start.sh).
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from 'node:fs'
 import { homedir, hostname, totalmem } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { randomBytes } from 'node:crypto'
 
 export type ServerType = 'paper' | 'velocity'
@@ -38,6 +38,7 @@ export interface ServerEntry {
   createdAt?: string
   mcVersion?: string // version override (templates / services before the first start)
   restart?: Partial<RestartPolicy> // per-service override of the task's restart policy
+  bridgeOnRestart?: boolean // swap the craftdeck bridge for the shipped one on the next start
 }
 
 /** What happens when a service stops without being stopped from the panel/CLI (crash, /stop in its console). */
@@ -59,6 +60,7 @@ export interface NodeEntry {
   maxServices: number
   servicesDir: string // folders of dynamic (tmp/) and static (static/) services
   remote?: { url: string; tokenFile: string } // node agent (see docs/concepts.md) – not used for "local"
+  tmuxPrefix?: string // tmux sessions of services are "<prefix>-<id>" (default "cd", plus a hash of CRAFTDECK_HOME if it is not ~/.craftdeck)
 }
 
 export interface GroupEntry {
@@ -117,6 +119,26 @@ export interface CloudConfig {
   maintenance: boolean // whole network
 }
 
+/** Updates of craftdeck itself (see docs/updates.md). */
+export interface UpdateConfig {
+  channel: 'release' | 'source' | 'branch' | 'off'
+  repo?: string // owner/name on GitHub (release, branch); default: the repository the installed version was built from
+  repoUrl?: string // branch channel: git URL to fetch from (default https://github.com/<repo>.git)
+  apiBase?: string // GitHub API base (default https://api.github.com)
+  sourceDir?: string // source channel: local git checkout
+  branch: string // source / branch channel
+  intervalMinutes: number // automatic check (0 = only "Check now")
+  autoInstall: boolean // install panel updates automatically inside `window`
+  window: string // "HH:MM-HH:MM" in the panel time zone
+  prerelease: boolean // release channel: also offer pre-releases
+  keep: number // installed versions to keep (at least 2)
+  skip?: string | null // a version the admin chose to skip
+}
+
+export function defaultUpdates (): UpdateConfig {
+  return { channel: 'release', branch: 'main', intervalMinutes: 360, autoInstall: false, window: '04:00-05:00', prerelease: false, keep: 3, skip: null }
+}
+
 export interface ExtraPriority extends PriorityConfig {
   tmux: string
   name: string
@@ -136,6 +158,7 @@ export interface PanelConfig {
   servers: ServerEntry[]
   extraPriority: ExtraPriority[]
   cloud: CloudConfig
+  updates: UpdateConfig
   integrations: {
   }
   network: {
@@ -179,6 +202,7 @@ function defaults (): PanelConfig {
     servers: [],
     extraPriority: [],
     cloud: defaultCloud(),
+    updates: defaultUpdates(),
     integrations: {},
     network: { defaultStopWarningSeconds: 60, newServerBaseDir: homedir(), portRangeStart: 25566 }
   }
@@ -221,7 +245,7 @@ export function getConfig (): PanelConfig {
     saveConfig(d)
     return d
   }
-  const raw = JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) as Partial<PanelConfig>
+  const raw = withHomePaths(JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) as Partial<PanelConfig>, p => resolve(CRAFTDECK_HOME, p))
   cached = {
     ...d,
     ...raw,
@@ -230,15 +254,39 @@ export function getConfig (): PanelConfig {
     network: { ...d.network, ...(raw.network || {}) },
     servers: raw.servers || [],
     extraPriority: raw.extraPriority || [],
-    cloud: { ...d.cloud, ...(raw.cloud || {}) }
+    cloud: { ...d.cloud, ...(raw.cloud || {}) },
+    updates: { ...d.updates, ...(raw.updates || {}) }
   }
   return cached
+}
+
+/**
+ * Paths inside CRAFTDECK_HOME are stored relative to it ("services/static/main"), so the whole data folder can be
+ * moved or copied; in memory they are always absolute. Paths outside of it stay absolute.
+ */
+function withHomePaths<T extends Partial<PanelConfig>> (c: T, fix: (p: string) => string): T {
+  const f = (p?: string) => (typeof p === 'string' && p ? fix(p) : p)
+  for (const s of c.servers || []) s.dir = f(s.dir)!
+  for (const n of c.cloud?.nodes || []) n.servicesDir = f(n.servicesDir)!
+  for (const t of c.cloud?.tasks || []) {
+    if (t.staticDir) t.staticDir = f(t.staticDir)
+    if (Array.isArray(t.envFiles)) t.envFiles = t.envFiles.map(x => f(x)!)
+  }
+  if (c.updates?.sourceDir) c.updates.sourceDir = f(c.updates.sourceDir)
+  if (c.network?.newServerBaseDir) c.network.newServerBaseDir = f(c.network.newServerBaseDir)!
+  return c
+}
+
+function relativeToHome (p: string): string {
+  if (!isAbsolute(p)) return p
+  const r = relative(CRAFTDECK_HOME, p)
+  return r && !r.startsWith('..') && !isAbsolute(r) ? r : p
 }
 
 export function saveConfig (c: PanelConfig): void {
   ensureHome()
   const tmp = CONFIG_FILE + '.tmp'
-  writeFileSync(tmp, JSON.stringify(c, null, 2) + '\n', { mode: 0o600 })
+  writeFileSync(tmp, JSON.stringify(withHomePaths(structuredClone(c), relativeToHome), null, 2) + '\n', { mode: 0o600 })
   renameSync(tmp, CONFIG_FILE)
   cached = c
 }

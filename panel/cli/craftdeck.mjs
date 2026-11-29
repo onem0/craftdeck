@@ -3,7 +3,7 @@
 // Usage: craftdeck help
 import { readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, basename } from 'node:path'
+import { join, basename, resolve as resolvePath } from 'node:path'
 
 const HOME = process.env.CRAFTDECK_HOME || join(homedir(), '.craftdeck')
 const cfg = existsSync(join(HOME, 'config.json')) ? JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')) : {}
@@ -32,7 +32,7 @@ function token () {
 
 function die (msg, code = 1) { console.error('craftdeck: ' + msg); process.exit(code) }
 
-async function api (method, path, body, raw = false) {
+async function api (method, path, body, raw = false, soft = false) {
   let res
   try {
     res = await fetch(BASE + '/api/v1' + path, {
@@ -46,10 +46,12 @@ async function api (method, path, body, raw = false) {
       body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined
     })
   } catch (e) {
+    if (soft) throw e
     die(`panel not reachable at ${BASE} (${e.cause?.code || e.message}) – systemctl --user status craftdeck`)
   }
   const text = await res.text()
   if (!res.ok) {
+    if (soft) throw new Error(`HTTP ${res.status}`)
     let m = text
     try { const j = JSON.parse(text); m = j.statusMessage || j.message || text } catch {}
     die(`${res.status} ${m}`)
@@ -173,6 +175,15 @@ const HELP = `craftdeck – manage the Minecraft network (panel CLI, talks to ${
   settings get | set key=value ... | password set (reads stdin) | password off | token rotate | panel-restart
   api <GET|POST|PUT|DELETE> <path> [json]   raw API access, e.g. craftdeck api GET /servers/main
   routes                                    list all API routes
+  version                                   running craftdeck version (id, commit) and this CLI's version
+  update status | check                     craftdeck updates: installed version, channel, available update, versions
+  update apply [version]                    install + switch + restart ONLY the panel (release tag, commit or installed id)
+  update rollback [version] | skip [version]   back to the previous/an installed version | do not offer a version
+  update channel release|source|branch|off [--repo owner/name] [--dir PATH] [--branch NAME]
+  update set key=value ...                  intervalMinutes autoInstall window=04:00-05:00 prerelease keep apiBase repoUrl
+  update bridges                            bridge plugin of every service: current / outdated
+  update bridge <service> now|on-restart|cancel [--warn S]   swap it (now = restart with the usual warning)
+  update rolling <task> [--warn S]          replace dynamic services with an outdated bridge (empty ones first)
 
 Global: --json (machine readable), --actor NAME (shown in the audit log), CRAFTDECK_URL, CRAFTDECK_TOKEN, CRAFTDECK_HOME`
 
@@ -246,6 +257,11 @@ async function main () {
       if (res && res.id && res.state === 'running') return job(res)
       return out(res)
     }
+    case 'version': {
+      const cliVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
+      return out({ ...(await get('/system/version')), cli: cliVersion }, v => console.log(`craftdeck ${v.id}${v.commit ? ` (${v.commit.slice(0, 7)})` : ''}${v.startupOk ? '' : ' – startup failed: ' + v.startupError} · CLI ${v.cli}`))
+    }
+    case 'update': case 'updates': return updateCmd(c, r)
     case 'routes': return out(await get('/routes'), rs => rs.forEach(x => console.log(`${x.method.padEnd(6)} ${x.path.padEnd(52)} ${x.summary}`)))
   }
   die(`unknown command – craftdeck help`)
@@ -484,6 +500,71 @@ async function kvCmd (c, r) {
   die('kv get|set|unset')
 }
 
+
+function printUpdateStatus (s) {
+  const i = s.installed
+  console.log(`installed  ${i.id}${i.commit ? ` (${i.commit.slice(0, 7)})` : ''}${s.managed ? '' : '  – not installed with a versions folder, updates disabled'}`)
+  console.log(`channel    ${s.config.channel}${s.config.channel === 'source' ? ` ${s.config.sourceDir} @ ${s.config.branch}` : s.config.channel === 'branch' ? ` ${s.config.repo || '(repo of the build)'} @ ${s.config.branch}` : s.config.channel === 'release' ? ` ${s.config.repo || '(repo of the build)'}` : ''}`)
+  console.log(`checked    ${s.checkedAt || 'never'}${s.config.intervalMinutes ? ` (every ${s.config.intervalMinutes} min)` : ''}${s.config.autoInstall ? `, auto-install ${s.config.window}` : ''}`)
+  if (s.error) console.log(`error      ${s.error}`)
+  if (s.available) {
+    const a = s.available
+    console.log(`\nUPDATE AVAILABLE: ${a.id}${a.tag ? ` (${a.tag})` : ''}${a.diverged ? '  (history diverged)' : ''}`)
+    for (const cm of (a.commits || []).slice(0, 20)) console.log(`  ${cm.short} ${cm.subject}`)
+    if (a.notes) console.log(a.notes.split('\n').slice(0, 20).map(l => '  ' + l).join('\n'))
+    console.log('  -> craftdeck update apply   (or: update skip)')
+  } else console.log(`\nno update available${s.skipped ? ` (skipped: ${s.skipped})` : ''}`)
+  if (s.lastResult) console.log(`last update ${s.lastResult.from} -> ${s.lastResult.to}: ${s.lastResult.ok ? 'ok' : `FAILED (${s.lastResult.error})${s.lastResult.rolledBack ? ', rolled back' : ''}`} ${s.lastResult.at}`)
+  if (s.versions.length) { console.log(''); table(s.versions.map(v => ({ version: v.id, commit: (v.commit || '').slice(0, 7), built: v.builtAt.slice(0, 16), state: [v.current && 'current', v.running && 'running', v.id === s.previous && 'previous'].filter(Boolean).join(', ') })), ['version', 'commit', 'built', 'state']) }
+  const old = s.bridges.filter(b => b.state !== 'current')
+  if (old.length) console.log(`\nbridge not current on: ${old.map(b => `${b.service} (${b.state})`).join(', ')}  -> craftdeck update bridges`)
+}
+
+/** Follows an update job and then the panel restart, prints the result. */
+async function followUpdate (j) {
+  const s = await job(j)
+  const res = s?.result
+  if (!res?.restarting) return
+  console.log(`  waiting for the panel to come back as ${res.to} …`)
+  for (let i = 0; i < 90; i++) {
+    await new Promise(r => setTimeout(r, 2000))
+    try {
+      const v = await api('GET', '/system/version', undefined, false, true)
+      if (v.id === res.to && v.startupOk) { console.log(`✔ craftdeck ${v.id} is running`); return }
+      if (v.id === res.from && i > 5) {
+        const st = await get('/updates')
+        if (st.lastResult?.to === res.to && !st.lastResult.ok) die(`update to ${res.to} failed (${st.lastResult.error}) – rolled back to ${res.from}`)
+      }
+    } catch {}
+  }
+  die('the panel did not report the new version within 3 minutes – check: craftdeck update status, journalctl --user -u craftdeck')
+}
+
+async function updateCmd (c, r) {
+  switch (c) {
+    case 'status': case undefined: return out(await get('/updates'), printUpdateStatus)
+    case 'check': return out(await post('/updates/check'), printUpdateStatus)
+    case 'apply': return followUpdate(await post('/updates/apply', r[0] ? { version: r[0] } : {}))
+    case 'rollback': return followUpdate(await post('/updates/rollback', r[0] ? { version: r[0] } : {}))
+    case 'skip': return out(await post('/updates/skip', r[0] ? { version: r[0] } : {}))
+    case 'channel': {
+      const b = { channel: need(r[0], 'release|source|branch|off') }
+      if (flags.repo !== undefined) b.repo = flags.repo === true ? '' : flags.repo
+      if (flags.dir !== undefined) b.sourceDir = flags.dir === true ? '' : resolvePath(flags.dir)
+      if (flags.branch !== undefined) b.branch = flags.branch
+      return out(await put('/updates/settings', b))
+    }
+    case 'set': return out(await put('/updates/settings', kv(r)))
+    case 'bridges': return out(await get('/updates/bridges'), l => table(l.map(b => ({ service: b.service, type: b.type, task: b.task || '', running: b.running ? 'yes' : 'no', players: b.players, jar: b.jar || '-', bridge: b.state + (b.onRestart ? ' (swap on restart)' : '') })), ['service', 'type', 'task', 'running', 'players', 'jar', 'bridge']))
+    case 'bridge': {
+      const mode = need(r[1], 'now|on-restart|cancel')
+      const res = await post(`/updates/bridges/${need(r[0], 'service id')}`, { mode, warnSeconds: flags.warn !== undefined ? Number(flags.warn) : undefined })
+      return mode === 'now' ? job(res) : out(res)
+    }
+    case 'rolling': return job(await post(`/updates/rolling/${need(r[0], 'task')}`, flags.warn !== undefined ? { warnSeconds: Number(flags.warn) } : {}))
+    default: die('craftdeck update status|check|apply|rollback|skip|channel|set|bridges|bridge|rolling')
+  }
+}
 
 async function rules (c, r) {
   switch (c) {

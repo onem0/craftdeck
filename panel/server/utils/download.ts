@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, renameSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-export const USER_AGENT = 'craftdeck/0.1'
+export const USER_AGENT = `craftdeck/${PANEL_VERSION}`
 
 export async function getJson<T = any> (url: string, init: RequestInit = {}): Promise<T> {
   const r = await fetch(url, { ...init, headers: { 'user-agent': USER_AGENT, accept: 'application/json', ...(init.headers || {}) }, signal: AbortSignal.timeout(20000) })
