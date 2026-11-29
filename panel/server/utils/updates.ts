@@ -358,8 +358,10 @@ function managedRoot (): string {
 }
 
 /** Restarts the panel service with the helper (outside of the service) – or tells the admin to do it. */
-function restartInto (to: string, from: string, snapshot: string | null, job: Job): { restarting: boolean } {
+function restartInto (to: string, from: string, snapshot: string | null, job: Job, who: Actor): { restarting: boolean } {
   const service = serviceName()
+  // with the helper, only its result counts; without (no systemd) the next start of `to` counts as success
+  writeFileSync(join(DATA_DIR, 'update-pending.json'), JSON.stringify({ from, to, at: new Date().toISOString(), actor: who.actor, helper: !!service }) + '\n', { mode: 0o600 })
   if (!service) { jobLog(job, `${to} is active – restart the panel to run it (no systemd service detected)`); return { restarting: false } }
   const root = programRoot()!
   const helper = join(PROGRAM_DIR, 'panel', 'bin', 'update-helper.mjs') // the running (known good) version's helper
@@ -428,9 +430,8 @@ export function applyUpdate (who: Actor, target?: string): Job {
       const snapshot = snapshotDb(from)
       jobLog(job, `database snapshot: ${basename(snapshot)}`)
       switchCurrent(id, `update by ${who.actor}`, root)
-      writeFileSync(join(DATA_DIR, 'update-pending.json'), JSON.stringify({ from, to: id, at: new Date().toISOString(), actor: who.actor }) + '\n', { mode: 0o600 })
       if (cfg().skip && cfg().skip === id) updateConfig(c => { c.updates.skip = null })
-      return { from, to: id, ...restartInto(id, from, snapshot, job) }
+      return { from, to: id, ...restartInto(id, from, snapshot, job, who) }
     } finally {
       busy = null
     }
@@ -474,8 +475,7 @@ export function rollbackUpdate (who: Actor, target?: string): Job {
       if (to === from) throw createError({ statusCode: 409, statusMessage: `${to} is already active` })
       await smokeTest(join(root, 'versions', to), to, root, job)
       switchCurrent(to, `rollback by ${who.actor}`, root)
-      writeFileSync(join(DATA_DIR, 'update-pending.json'), JSON.stringify({ from, to, at: new Date().toISOString(), actor: who.actor, rollback: true }) + '\n', { mode: 0o600 })
-      return { from, to, ...restartInto(to, from, null, job) }
+      return { from, to, ...restartInto(to, from, null, job, who) }
     } finally {
       busy = null
     }
@@ -494,17 +494,27 @@ export function skipUpdate (who: Actor, id?: string): string {
 
 // ---------------------------------------------------------------- start-up + timer
 
-/** On start: record the result the helper left (and the audit entry), prune old versions after a success. */
+/**
+ * Records the result of an update (audit entry, status) once: the helper's update-result.json – it arrives after the
+ * restart, so this runs at start-up, on every status request and on a timer – or, for updates without the helper
+ * (no systemd), the start of the version the update switched to. Prunes old versions after a success.
+ */
 export function recordUpdateResult (): void {
   const f = join(DATA_DIR, 'update-result.json')
   const pending = join(DATA_DIR, 'update-pending.json')
   let r: UpdateResult | null = null
-  if (existsSync(f)) { try { r = JSON.parse(readFileSync(f, 'utf8')) } catch {} rmSync(f, { force: true }) }
-  else if (existsSync(pending)) {
-    // no helper (manual restart) – the update counts as done if we are the version it switched to
-    try { const p = JSON.parse(readFileSync(pending, 'utf8')); if (p.to === buildInfo().id) r = { ok: true, from: p.from, to: p.to, at: new Date().toISOString() } } catch {}
+  if (existsSync(f)) {
+    try { r = JSON.parse(readFileSync(f, 'utf8')) } catch {}
+    rmSync(f, { force: true })
+    rmSync(pending, { force: true })
+  } else if (existsSync(pending)) {
+    let p: any = null
+    try { p = JSON.parse(readFileSync(pending, 'utf8')) } catch {}
+    if (p?.helper && Date.now() - Date.parse(p.at) < 15 * 60000) return // the helper will report
+    if (p && p.to === buildInfo().id) r = { ok: true, from: p.from, to: p.to, at: new Date().toISOString() }
+    else if (p) r = { ok: false, from: p.from, to: p.to, at: new Date().toISOString(), error: p.helper ? 'no result from the update helper' : `running ${buildInfo().id} instead` }
+    rmSync(pending, { force: true })
   }
-  rmSync(pending, { force: true })
   if (!r) return
   saveState({ lastResult: r, ...(r.ok && updateState().available?.id === r.to ? { available: null } : {}) })
   audit({ source: 'system', actor: 'updater' }, 'update.result', r.to, { ...r }, r.ok, r.ok ? undefined : r.error)
@@ -541,6 +551,10 @@ export function startUpdateTimer (): void {
       try { applyUpdate({ source: 'system', actor: 'auto-update' }) } catch (e: any) { console.error('[craftdeck] auto-update', e?.message) }
     }
   }
+  // the helper's result arrives a few seconds after this start
+  let n = 0
+  const early = setInterval(() => { try { recordUpdateResult() } catch {} if (++n >= 60) clearInterval(early) }, 5000)
+  early.unref()
   setTimeout(() => { tick().catch(() => {}) }, 60000).unref()
   timer = setInterval(() => { tick().catch(() => {}) }, 5 * 60000)
   timer.unref()
@@ -572,6 +586,7 @@ export function validateUpdateSettings (b: Partial<UpdateConfig>): UpdateConfig 
 
 /** Everything the panel and the CLI show about updates. */
 export function updateStatus () {
+  try { recordUpdateResult() } catch {}
   const root = programRoot()
   const s = updateState()
   const c = cfg()
