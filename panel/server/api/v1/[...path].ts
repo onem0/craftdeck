@@ -8,6 +8,9 @@ import { registerCloudRoutes } from '../../api-routes/cloud'
 import { registerSdkRoutes } from '../../api-routes/sdk'
 import { registerModuleRoutes } from '../../api-routes/modules'
 import { registerUpdateRoutes } from '../../api-routes/updates'
+import { registerSetupRoutes } from '../../api-routes/setup'
+import { registerPermissionRoutes } from '../../api-routes/permissions'
+import { registerProxyRoutes } from '../../api-routes/proxy'
 
 if (!routeTable.length) {
   registerCoreRoutes()
@@ -19,6 +22,9 @@ if (!routeTable.length) {
   registerSdkRoutes()
   registerModuleRoutes()
   registerUpdateRoutes()
+  registerSetupRoutes()
+  registerPermissionRoutes()
+  registerProxyRoutes()
 }
 
 export default defineEventHandler(async (event) => {

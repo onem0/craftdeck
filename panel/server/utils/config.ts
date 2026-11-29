@@ -119,6 +119,15 @@ export interface CloudConfig {
   maintenance: boolean // whole network
 }
 
+/** First-run setup of a network (see bootstrap.ts). */
+export interface SetupState {
+  done: boolean // the admin went through the setup dialog (EULA etc.)
+  eulaAcceptedAt?: string
+  proxyCreated?: boolean // craftdeck created the default proxy
+  lobbyCreated?: boolean
+  bootstrapError?: string | null
+}
+
 /** Updates of craftdeck itself (see docs/updates.md). */
 export interface UpdateConfig {
   channel: 'release' | 'source' | 'branch' | 'off'
@@ -159,6 +168,8 @@ export interface PanelConfig {
   extraPriority: ExtraPriority[]
   cloud: CloudConfig
   updates: UpdateConfig
+  permissions?: PermissionsConfig
+  setup?: SetupState
   integrations: {
   }
   network: {

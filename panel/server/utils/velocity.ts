@@ -1,7 +1,7 @@
 // Velocity: velocity.toml (servers, try, motd, max players) and YAML helpers for plugin configs.
 // Reading uses a real TOML parser; writing changes only the affected lines so comments stay intact.
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { parseDocument, isMap, isSeq } from 'yaml'
 
@@ -11,6 +11,16 @@ export interface VelocityToml {
   get (key: string): unknown
   servers: Record<string, string>
   tryOrder: string[]
+}
+
+/** The proxy's modern forwarding secret file (velocity.toml forwarding-secret-file, default forwarding.secret). */
+export function proxySecretFile (proxy: ServerEntry): string {
+  let f = 'forwarding.secret'
+  try {
+    const t = parseToml(readFileSync(join(proxy.dir, 'velocity.toml'), 'utf8')) as Record<string, any>
+    if (typeof t['forwarding-secret-file'] === 'string' && t['forwarding-secret-file']) f = t['forwarding-secret-file']
+  } catch {}
+  return isAbsolute(f) ? f : join(proxy.dir, f)
 }
 
 export function readVelocityToml (s: ServerEntry): VelocityToml | null {
