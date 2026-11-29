@@ -45,6 +45,8 @@ craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1
   world new <id> <name> [--seed S] [--type minecraft:normal] [--generator JSON] [--archive-old]
   world switch <id> <name> | world archive <id> <name>          (server must be stopped)
   module list | show <id> | status <id>              modules (plugins using the craftdeck SDK): settings, actions, status
+  module providers <id> [task:NAME|service:ID ...]   show / set which tasks may provide a module (first one owns it)
+  module forget <id> [--settings]                     remove a module no service runs any more (--settings: also its values)
   module get <id> [--scope network|group:G|task:T|service:S]   stored values of a scope (default: network)
   module set <id> key=value ... [--scope ...]          change settings (pushed live to the services)
   module unset <id> key ... [--scope ...]              remove values (the next scope / default applies again)

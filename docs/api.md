@@ -140,9 +140,11 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `POST` | `/api/v1/sdk/bye` | SDK: the service shuts down |
 | `GET` | `/api/v1/modules` | Modules reported by connected services (settings, actions, status) |
 | `GET` | `/api/v1/modules/:id` | A module: descriptor (schema, actions), stored values per scope, status per service |
+| `PUT` | `/api/v1/modules/:id/providers` | Set which tasks may provide the module (body: providers ["task:<name>" \| "service:<id>"]) – the first task that registers a module owns it |
 | `GET` | `/api/v1/modules/:id/resolved/:service` | Values a service gets for a module (all scopes merged) |
 | `PUT` | `/api/v1/modules/:id/settings` | Set module settings (body: scope network\|group\|task\|service, scopeId, values {key: value\|null}) – pushed live |
 | `POST` | `/api/v1/modules/:id/actions/:action` | Run a module action (body: params, service?) – on one or all services that run it |
+| `DELETE` | `/api/v1/modules/:id` | Forget a module that no service runs any more (body: settings: true also removes its stored values) |
 | `GET` | `/api/v1/modules/:id/status` | Status of a module per service |
 | `GET` | `/api/v1/kv/:scope` | Key-value entries of a scope (query: id) |
 | `PUT` | `/api/v1/kv/:scope` | Set a key-value entry (body: id, key, value; null removes) |
