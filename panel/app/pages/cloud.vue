@@ -1,0 +1,303 @@
+<template>
+  <UDashboardPanel id="cloud">
+    <template #header>
+      <UDashboardNavbar :title="t('cloud.title')">
+        <template #leading><UDashboardSidebarCollapse /></template>
+        <template #right>
+          <USwitch v-if="data" :model-value="data.maintenance" :label="t('cloud.maintenance')" @update:model-value="setMaintenance" />
+        </template>
+      </UDashboardNavbar>
+    </template>
+    <template #body>
+      <div v-if="data" class="space-y-4">
+        <UAlert v-if="!data.proxyRunning" color="neutral" variant="subtle" icon="i-lucide-info" :description="t('cloud.noNetwork')" />
+        <UTabs v-model="tab" :items="tabs" class="w-full" />
+
+        <!-- services -->
+        <UCard v-if="tab === 'services'">
+          <div class="overflow-x-auto">
+            <table class="min-w-full text-sm">
+              <thead>
+                <tr class="text-left text-muted">
+                  <th class="px-2 py-1">{{ t('cloud.services') }}</th><th class="px-2 py-1">{{ t('cloud.task') }}</th><th class="px-2 py-1">{{ t('cloud.state') }}</th>
+                  <th class="px-2 py-1">{{ t('cloud.desired') }}</th><th class="px-2 py-1">{{ t('cloud.port') }}</th><th class="px-2 py-1">{{ t('cloud.players') }}</th><th class="px-2 py-1" />
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="s in data.services" :key="s.id" class="border-t border-default">
+                  <td class="px-2 py-1"><NuxtLink :to="`/servers/${s.id}`" class="font-medium hover:underline">{{ s.id }}</NuxtLink> <span class="text-xs text-muted">{{ s.dynamic ? t('cloud.dynamic') : t('cloud.static') }} · {{ s.node }}</span></td>
+                  <td class="px-2 py-1">{{ s.task }}</td>
+                  <td class="px-2 py-1"><UBadge :color="stateColor(s.state)" variant="subtle" :label="s.state" /></td>
+                  <td class="px-2 py-1 text-muted">{{ s.desired }}</td>
+                  <td class="px-2 py-1">{{ s.port }}</td>
+                  <td class="px-2 py-1">{{ s.players }}</td>
+                  <td class="px-2 py-1">
+                    <div class="flex justify-end gap-1">
+                      <UButton v-if="s.state === 'stopped' || s.state === 'crashed'" size="xs" variant="soft" icon="i-lucide-play" :loading="busy === s.id" @click="svc(s, 'start')" />
+                      <UButton v-if="s.state === 'running' || s.state === 'starting'" size="xs" color="neutral" variant="soft" icon="i-lucide-rotate-cw" :loading="busy === s.id" @click="svc(s, 'restart')" />
+                      <UButton v-if="s.state === 'running' || s.state === 'starting'" size="xs" color="warning" variant="soft" icon="i-lucide-square" :loading="busy === s.id" @click="svc(s, 'stop')" />
+                      <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-copy" :title="t('cloud.copyToTemplate')" @click="copyDialog(s)" />
+                      <UButton v-if="s.state === 'stopped' && !s.dynamic" size="xs" color="error" variant="ghost" icon="i-lucide-trash-2" @click="svc(s, 'delete')" />
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <template #footer>
+            <div class="text-sm font-medium">{{ t('cloud.events') }}</div>
+            <div v-for="(e, i) in [...data.events].reverse().slice(0, 12)" :key="i" class="text-xs" :class="e.level === 'warn' ? 'text-warning' : 'text-muted'">{{ new Date(e.t).toLocaleTimeString() }} {{ e.msg }}</div>
+          </template>
+        </UCard>
+
+        <!-- tasks -->
+        <div v-if="tab === 'tasks'" class="space-y-3">
+          <UButton icon="i-lucide-plus" :label="t('cloud.newTask')" @click="editTask(null)" />
+          <UCard v-for="tk in data.tasks" :key="tk.name">
+            <template #header>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="font-semibold">{{ tk.name }} <span class="text-sm font-normal text-muted">{{ tk.type }} {{ tk.version }} · {{ tk.static ? t('cloud.static') : t('cloud.dynamic') }} · {{ tk.memory }} · {{ tk.groups.join(', ') }}</span></div>
+                <div class="flex gap-1">
+                  <UBadge v-if="tk.maintenance" color="warning" variant="subtle" :label="t('cloud.maintenanceOn')" />
+                  <UBadge v-if="tk.enabled === false" color="neutral" variant="subtle" :label="t('common.disabled')" />
+                  <UButton size="xs" variant="soft" icon="i-lucide-plus" :label="t('cloud.launch')" @click="taskAction(tk, 'launch')" />
+                  <UButton size="xs" color="warning" variant="soft" icon="i-lucide-square" :label="t('cloud.stopAll')" @click="taskAction(tk, 'stop-all')" />
+                  <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-pencil" :label="t('cloud.edit')" @click="editTask(tk)" />
+                </div>
+              </div>
+            </template>
+            <div class="grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
+              <div><span class="text-muted">{{ t('cloud.min') }}/{{ t('cloud.max') }}:</span> {{ tk.minServices }}/{{ tk.maxServices }}</div>
+              <div><span class="text-muted">{{ t('cloud.services') }}:</span> {{ tk.services.join(', ') || '–' }}</div>
+              <div><span class="text-muted">{{ t('cloud.templates') }}:</span> {{ tk.templates.join(', ') || '–' }}</div>
+              <div><span class="text-muted">{{ t('cloud.restart') }}:</span> {{ tk.restart?.mode || (tk.static ? 'on-crash' : 'always') }}<span v-if="tk.autoscale?.enabled"> · {{ t('cloud.autoscale') }}</span></div>
+            </div>
+          </UCard>
+        </div>
+
+        <!-- groups -->
+        <div v-if="tab === 'groups'" class="space-y-3">
+          <UButton icon="i-lucide-plus" :label="t('cloud.newGroup')" @click="editGroup(null)" />
+          <UCard v-for="g in data.groups" :key="g.name">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span class="font-semibold">{{ g.name }}</span>
+                <UBadge v-if="g.fallback" class="ml-2" color="info" variant="subtle" label="fallback" />
+                <UBadge v-if="g.maintenance" class="ml-1" color="warning" variant="subtle" :label="t('cloud.maintenanceOn')" />
+                <div class="text-sm text-muted">{{ t('cloud.templates') }}: {{ g.templates.join(', ') || '–' }}<span v-if="g.env && Object.keys(g.env).length"> · env: {{ Object.keys(g.env).join(', ') }}</span></div>
+              </div>
+              <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-pencil" :label="t('cloud.edit')" @click="editGroup(g)" />
+            </div>
+          </UCard>
+        </div>
+
+        <!-- nodes -->
+        <div v-if="tab === 'nodes'" class="space-y-3">
+          <UCard v-for="n in data.nodes" :key="n.id">
+            <template #header><div class="font-semibold">{{ n.name }} <span class="text-sm font-normal text-muted">({{ n.id }}, {{ n.address }})</span></div></template>
+            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <UFormField :label="t('cloud.ram')" :description="`${t('cloud.usage')}: ${n.usage.usedMb} MB`"><UInput v-model.number="n.ramBudgetMb" type="number" /></UFormField>
+              <UFormField :label="`${t('cloud.portRange')} (game)`"><div class="flex gap-1"><UInput v-model.number="n.portRange[0]" type="number" class="w-24" /><UInput v-model.number="n.portRange[1]" type="number" class="w-24" /></div></UFormField>
+              <UFormField :label="`${t('cloud.portRange')} (RCON)`"><div class="flex gap-1"><UInput v-model.number="n.rconPortRange[0]" type="number" class="w-24" /><UInput v-model.number="n.rconPortRange[1]" type="number" class="w-24" /></div></UFormField>
+              <UFormField :label="`max ${t('cloud.services')}`" :description="`${t('cloud.usage')}: ${n.usage.services}`"><UInput v-model.number="n.maxServices" type="number" /></UFormField>
+            </div>
+            <template #footer><UButton size="sm" icon="i-lucide-save" :label="t('common.save')" @click="saveNode(n)" /></template>
+          </UCard>
+        </div>
+
+        <!-- templates -->
+        <div v-if="tab === 'templates'" class="grid gap-4 xl:grid-cols-[22rem_minmax(0,1fr)]">
+          <UCard>
+            <template #header>
+              <div class="flex gap-1">
+                <UInput v-model="newRef" placeholder="group/name" class="flex-1 font-mono" />
+                <USelect :model-value="newFrom || '-'" :items="[{ label: '–', value: '-' }, ...servers.map((s: any) => ({ label: s.id, value: s.id }))]" class="w-28" :title="t('cloud.from')" @update:model-value="(v: any) => { newFrom = v === '-' ? '' : v }" />
+                <UButton icon="i-lucide-plus" :disabled="!/^[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_.-]*$/.test(newRef)" @click="createTemplate" />
+              </div>
+            </template>
+            <div v-for="tp in templates" :key="tp.ref" class="flex cursor-pointer items-center justify-between gap-2 border-b border-default py-1.5 text-sm" :class="tp.ref === selected ? 'font-semibold' : ''" @click="selected = tp.ref">
+              <span class="font-mono">{{ tp.ref }}</span>
+              <span class="text-xs text-muted">{{ (tp.bytes / 1048576).toFixed(1) }} MB<span v-if="tp.hasWorld"> · world</span></span>
+            </div>
+          </UCard>
+          <UCard v-if="selected">
+            <template #header>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono font-semibold">{{ selected }}</span>
+                <span class="text-xs text-muted">{{ templates.find(x => x.ref === selected)?.usedBy.join(', ') }}</span>
+                <div class="ml-auto flex flex-wrap gap-1">
+                  <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-file-up" :label="t('cloud.upload')" @click="pick('file')" />
+                  <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-file-archive" :label="t('cloud.uploadZip')" @click="pick('extract')" />
+                  <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-globe" :label="t('cloud.uploadWorld')" @click="pick('world')" />
+                  <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-download" :label="t('cloud.download')" :to="`/api/v1/cloud/templates/${selected}/download`" external target="_blank" />
+                  <UButton size="xs" color="error" variant="ghost" icon="i-lucide-trash-2" @click="deleteTemplate" />
+                </div>
+              </div>
+            </template>
+            <input ref="fileInput" type="file" class="hidden" @change="upload">
+            <FileBrowser :key="selected + fbKey" :base="`/cloud/templates/${selected}`" />
+          </UCard>
+        </div>
+      </div>
+      <div v-else class="text-muted">{{ error || t('common.loading') }}</div>
+
+      <!-- task / group editor -->
+      <UModal v-model:open="editor.open" :title="editor.title" :ui="{ content: 'max-w-3xl' }">
+        <template #body>
+          <div class="space-y-3">
+            <template v-if="editor.kind === 'task'">
+              <div class="grid gap-2 sm:grid-cols-3">
+                <UFormField :label="t('common.name')"><UInput v-model="editor.model.name" :disabled="!!editor.existing" /></UFormField>
+                <UFormField :label="t('cloud.type')"><USelect v-model="editor.model.type" :items="['paper', 'velocity']" :disabled="!!editor.existing" /></UFormField>
+                <UFormField :label="t('cloud.version')"><UInput v-model="editor.model.version" /></UFormField>
+                <UFormField :label="t('cloud.memory')"><UInput v-model="editor.model.memory" placeholder="1G" /></UFormField>
+                <UFormField :label="t('cloud.min')"><UInput v-model.number="editor.model.minServices" type="number" /></UFormField>
+                <UFormField :label="t('cloud.max')"><UInput v-model.number="editor.model.maxServices" type="number" /></UFormField>
+              </div>
+              <UFormField :label="t('cloud.groups')"><UInput v-model="editor.groupsText" placeholder="lobby" /></UFormField>
+              <UFormField :label="t('cloud.templatesOf')"><UInput v-model="editor.templatesText" placeholder="global/paper, lobby/default" class="w-full font-mono" /></UFormField>
+              <div class="flex flex-wrap gap-4">
+                <USwitch v-model="editor.model.static" :label="t('cloud.static_')" :disabled="!!editor.existing" />
+                <USwitch v-model="editor.model.enabled" :label="t('cloud.enabled')" />
+                <USwitch v-model="editor.model.autostart" label="autostart" />
+                <USwitch v-model="editor.model.maintenance" :label="t('cloud.maintenanceOn')" />
+              </div>
+              <div class="grid gap-2 rounded border border-default p-2 sm:grid-cols-5">
+                <UFormField :label="t('cloud.restartMode')" class="sm:col-span-2"><USelect v-model="editor.model.restart.mode" :items="['always', 'on-crash', 'never'].map(v => ({ label: t(`cloud.restartModes.${v}`), value: v }))" /></UFormField>
+                <UFormField :label="t('cloud.delay')"><UInput v-model.number="editor.model.restart.delaySeconds" type="number" /></UFormField>
+                <UFormField :label="t('cloud.maxRestarts')"><UInput v-model.number="editor.model.restart.maxRestarts" type="number" /></UFormField>
+                <UFormField :label="t('cloud.window')"><UInput v-model.number="editor.model.restart.windowMinutes" type="number" /></UFormField>
+                <UFormField :label="t('cloud.inMaintenance')" class="sm:col-span-2"><USelect v-model="editor.model.restart.inMaintenance" :items="['restart', 'stay-down']" /></UFormField>
+              </div>
+              <div v-if="!editor.model.static" class="grid gap-2 rounded border border-default p-2 sm:grid-cols-4">
+                <USwitch v-model="editor.model.autoscale.enabled" :label="t('cloud.autoscale')" class="sm:col-span-4" />
+                <UFormField :label="t('cloud.playersPerService')"><UInput v-model.number="editor.model.autoscale.playersPerService" type="number" /></UFormField>
+                <UFormField :label="t('cloud.scaleUpAt')"><UInput v-model.number="editor.model.autoscale.scaleUpAt" type="number" step="0.05" /></UFormField>
+                <UFormField :label="t('cloud.scaleDown')"><UInput v-model.number="editor.model.autoscale.scaleDownAfterMinutes" type="number" /></UFormField>
+              </div>
+              <UCheckbox v-if="!editor.existing && editor.model.type === 'paper'" v-model="editor.eula" :label="t('cloud.eula')" />
+            </template>
+            <template v-else>
+              <UFormField :label="t('common.name')"><UInput v-model="editor.model.name" :disabled="!!editor.existing" /></UFormField>
+              <UFormField :label="t('cloud.templatesOf')"><UInput v-model="editor.templatesText" class="w-full font-mono" /></UFormField>
+              <div class="flex gap-4"><USwitch v-model="editor.model.fallback" :label="t('cloud.fallback')" /><USwitch v-model="editor.model.maintenance" :label="t('cloud.maintenanceOn')" /></div>
+            </template>
+            <UFormField :label="t('cloud.json')" :description="t('cloud.jsonHint')"><UTextarea v-model="editor.json" :rows="6" autoresize class="w-full font-mono text-xs" /></UFormField>
+          </div>
+        </template>
+        <template #footer>
+          <div class="flex w-full justify-between gap-2">
+            <UButton v-if="editor.existing" color="error" variant="ghost" icon="i-lucide-trash-2" :label="t('common.delete')" @click="deleteEdited" />
+            <div class="ml-auto flex gap-2">
+              <UButton color="neutral" variant="ghost" :label="t('common.cancel')" @click="editor.open = false" />
+              <UButton :label="t('common.save')" :loading="saving" @click="saveEditor" />
+            </div>
+          </div>
+        </template>
+      </UModal>
+    </template>
+  </UDashboardPanel>
+</template>
+
+<script setup lang="ts">
+const { t } = useT()
+const { get, post, put, del, waitJob } = useApi()
+const toast = useToast()
+const { data, error, refresh } = useLoad<any>('/cloud', 5000)
+const tab = ref('services')
+const tabs = computed(() => [
+  { label: t('cloud.services'), value: 'services', icon: 'i-lucide-boxes' },
+  { label: t('cloud.tasks'), value: 'tasks', icon: 'i-lucide-list-checks' },
+  { label: t('cloud.groups'), value: 'groups', icon: 'i-lucide-folders' },
+  { label: t('cloud.nodes'), value: 'nodes', icon: 'i-lucide-hard-drive' },
+  { label: t('cloud.templates'), value: 'templates', icon: 'i-lucide-layers' }
+])
+const servers = ref<any[]>([])
+const templates = ref<any[]>([])
+const selected = ref('')
+const newRef = ref('')
+const newFrom = ref('')
+const busy = ref('')
+const fbKey = ref(0)
+async function loadTemplates () { templates.value = await get('/cloud/templates').catch(() => []) }
+onMounted(async () => { servers.value = await get('/servers').catch(() => []); await loadTemplates() })
+function stateColor (s: string) { return s === 'running' ? 'success' : s === 'starting' || s === 'prepared' ? 'info' : s === 'crashed' ? 'error' : s === 'stopping' ? 'warning' : 'neutral' }
+async function setMaintenance (v: boolean) { await put('/cloud/maintenance', { enabled: v }).catch(() => {}); await refresh() }
+async function svc (s: any, action: string) {
+  if (action === 'delete' && !confirm(t('cloud.deleteConfirm', { name: s.id }))) return
+  busy.value = s.id
+  try { await waitJob(await post(`/cloud/services/${s.id}/${action}`, { warnSeconds: action === 'start' ? undefined : 0 })) } catch {} finally { busy.value = ''; await refresh() }
+}
+async function taskAction (tk: any, action: string) { try { await waitJob(await post(`/cloud/tasks/${tk.name}/${action}`)) } catch {} await refresh() }
+async function saveNode (n: any) {
+  try { await put(`/cloud/nodes/${n.id}`, { ramBudgetMb: n.ramBudgetMb, portRange: n.portRange, rconPortRange: n.rconPortRange, maxServices: n.maxServices }); toast.add({ title: t('common.saved'), color: 'success' }) } catch {}
+  await refresh()
+}
+async function copyDialog (s: any) {
+  const ref = prompt(`${t('cloud.copyToTemplate')} (group/name)`, templates.value[0]?.ref || '')
+  if (!ref) return
+  try { await waitJob(await post(`/cloud/services/${s.id}/copy-to-template`, { template: ref })); await loadTemplates() } catch {}
+}
+async function createTemplate () {
+  try { await post('/cloud/templates', { template: newRef.value, from: newFrom.value ? { serverId: newFrom.value } : undefined }); selected.value = newRef.value; newRef.value = ''; await loadTemplates() } catch {}
+}
+async function deleteTemplate () {
+  if (!confirm(t('cloud.deleteConfirm', { name: selected.value }))) return
+  try { await del(`/cloud/templates/${selected.value}`); selected.value = ''; await loadTemplates() } catch {}
+}
+const fileInput = ref<HTMLInputElement | null>(null)
+let uploadMode = 'file'
+function pick (mode: string) { uploadMode = mode; fileInput.value?.click() }
+async function upload (e: Event) {
+  const f = (e.target as HTMLInputElement).files?.[0]
+  if (!f) return
+  const path = uploadMode === 'world' ? (prompt('World folder name', 'world') || 'world') : (prompt('Folder inside the template (empty = top)', uploadMode === 'file' && f.name.endsWith('.jar') ? 'plugins' : '') ?? '')
+  const q = new URLSearchParams({ mode: uploadMode, path, name: f.name })
+  const csrf = (/(?:^|;\s*)craftdeck_csrf=([^;]+)/.exec(document.cookie) || [])[1] || ''
+  const res = await fetch(`/api/v1/cloud/templates/${selected.value}/upload?${q}`, { method: 'PUT', body: f, headers: { 'x-craftdeck-csrf': decodeURIComponent(csrf), 'content-type': 'application/octet-stream' } })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) toast.add({ title: t('common.error'), description: body.statusMessage || res.statusText, color: 'error' })
+  else toast.add({ title: t('common.saved'), description: body.check?.warnings?.join(' ') || (body.files ? `${body.files} files` : ''), color: 'success' })
+  ;(e.target as HTMLInputElement).value = ''
+  fbKey.value++
+  await loadTemplates()
+}
+
+// ---------------------------------------------------------------- task / group editor
+const editor = reactive<any>({ open: false, kind: 'task', existing: null, model: {}, json: '', groupsText: '', templatesText: '', eula: false, title: '' })
+const saving = ref(false)
+function editTask (tk: any) {
+  const m = tk ? JSON.parse(JSON.stringify(tk)) : { name: '', type: 'paper', version: '', memory: '1G', minServices: 1, maxServices: 1, static: false, enabled: true, autostart: false, maintenance: false, groups: [], templates: [] }
+  delete m.services
+  m.restart ||= {}
+  m.autoscale ||= { enabled: false, playersPerService: 20, scaleUpAt: 0.8, scaleDownAfterMinutes: 5 }
+  Object.assign(editor, { open: true, kind: 'task', existing: tk, model: m, eula: false, groupsText: m.groups.join(', '), templatesText: m.templates.join(', '), title: tk ? tk.name : t('cloud.newTask') })
+  editor.json = JSON.stringify({ properties: m.properties || {}, env: m.env || {}, envFiles: m.envFiles || [], jvmFlags: m.jvmFlags || [], priority: m.priority || {}, deployments: m.deployments || [], staticDir: m.staticDir, staticServiceId: m.staticServiceId, node: m.node || 'local', startOrder: m.startOrder ?? 100 }, null, 2)
+}
+function editGroup (g: any) {
+  const m = g ? JSON.parse(JSON.stringify(g)) : { name: '', templates: [], fallback: false, maintenance: false }
+  Object.assign(editor, { open: true, kind: 'group', existing: g, model: m, templatesText: (m.templates || []).join(', '), title: g ? g.name : t('cloud.newGroup') })
+  editor.json = JSON.stringify({ properties: m.properties || {}, env: m.env || {}, jvmFlags: m.jvmFlags || [], restart: m.restart || {} }, null, 2)
+}
+const list = (s: string) => s.split(/[\s,]+/).map(x => x.trim()).filter(Boolean)
+async function saveEditor () {
+  saving.value = true
+  try {
+    const extra = editor.json.trim() ? JSON.parse(editor.json) : {}
+    const m = { ...editor.model, ...extra, templates: list(editor.templatesText) }
+    if (editor.kind === 'task') {
+      m.groups = list(editor.groupsText)
+      for (const k of Object.keys(m.restart)) if (m.restart[k] === '' || m.restart[k] === undefined) delete m.restart[k]
+      if (editor.existing) await put(`/cloud/tasks/${m.name}`, m)
+      else await post('/cloud/tasks', { ...m, eula: editor.eula })
+    } else if (editor.existing) await put(`/cloud/groups/${m.name}`, m)
+    else await post('/cloud/groups', m)
+    editor.open = false
+    await refresh()
+  } catch (e: any) { if (e instanceof SyntaxError) toast.add({ title: t('modules.jsonInvalid'), description: e.message, color: 'error' }) } finally { saving.value = false }
+}
+async function deleteEdited () {
+  if (!confirm(t('cloud.deleteConfirm', { name: editor.model.name }))) return
+  try { await del(`/cloud/${editor.kind === 'task' ? 'tasks' : 'groups'}/${editor.model.name}`); editor.open = false; await refresh() } catch {}
+}
+</script>

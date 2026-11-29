@@ -1,0 +1,504 @@
+#!/usr/bin/env node
+// craftdeck CLI – everything the panel can do, through the local HTTP API (token in ~/.craftdeck/api-token).
+// Usage: craftdeck help
+import { readFileSync, existsSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, basename } from 'node:path'
+
+const HOME = process.env.CRAFTDECK_HOME || join(homedir(), '.craftdeck')
+const cfg = existsSync(join(HOME, 'config.json')) ? JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')) : {}
+const BASE = process.env.CRAFTDECK_URL || `http://127.0.0.1:${cfg.panel?.port || 8420}`
+const argv = process.argv.slice(2)
+const flags = {}
+const args = []
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i]
+  if (a.startsWith('--')) {
+    const [k, v] = a.slice(2).split('=', 2)
+    if (v !== undefined) flags[k] = v
+    else if (argv[i + 1] !== undefined && !argv[i + 1].startsWith('--')) flags[k] = argv[++i]
+    else flags[k] = true
+    if (k === 'action') (flags.actions ||= []).push(flags[k])
+  } else args.push(a)
+}
+const JSON_OUT = !!flags.json
+
+function token () {
+  if (process.env.CRAFTDECK_TOKEN) return process.env.CRAFTDECK_TOKEN
+  const f = join(HOME, 'api-token')
+  if (!existsSync(f)) die(`No API token at ${f} – is the panel installed and started once?`)
+  return readFileSync(f, 'utf8').trim()
+}
+
+function die (msg, code = 1) { console.error('craftdeck: ' + msg); process.exit(code) }
+
+async function api (method, path, body, raw = false) {
+  let res
+  try {
+    res = await fetch(BASE + '/api/v1' + path, {
+      method,
+      headers: {
+        authorization: 'Bearer ' + token(),
+        'x-craftdeck-client': 'cli',
+        'x-craftdeck-actor': String(flags.actor || process.env.CRAFTDECK_ACTOR || 'cli'),
+        ...(body && !(body instanceof FormData) ? { 'content-type': 'application/json' } : {})
+      },
+      body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined
+    })
+  } catch (e) {
+    die(`panel not reachable at ${BASE} (${e.cause?.code || e.message}) – systemctl --user status craftdeck`)
+  }
+  const text = await res.text()
+  if (!res.ok) {
+    let m = text
+    try { const j = JSON.parse(text); m = j.statusMessage || j.message || text } catch {}
+    die(`${res.status} ${m}`)
+  }
+  if (raw) return text
+  try { return JSON.parse(text) } catch { return text }
+}
+
+const get = (p, q) => api('GET', p + (q ? '?' + new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== false).map(([k, v]) => [k, String(v)])) : ''))
+const post = (p, b = {}) => api('POST', p, b)
+const put = (p, b = {}) => api('PUT', p, b)
+const del = (p, b = {}) => api('DELETE', p, b)
+
+function out (v, human) {
+  if (JSON_OUT || !human) { console.log(typeof v === 'string' ? v : JSON.stringify(v, null, 2)); return }
+  human(v)
+}
+
+/** Follows a background job, prints its log, exits non-zero on failure. */
+async function job (j) {
+  if (!j?.id || !j.state) return out(j)
+  let seen = 0
+  while (true) {
+    const s = await get(`/jobs/${j.id}`)
+    for (const l of s.log.slice(seen)) console.log(`  ${l.msg}`)
+    seen = s.log.length
+    if (s.state !== 'running') {
+      if (s.state === 'failed') die(`${s.title} failed: ${s.error}`)
+      console.log(`✔ ${s.title} done`)
+      if (s.result !== undefined && JSON_OUT) console.log(JSON.stringify(s.result, null, 2))
+      return s
+    }
+    await new Promise(r => setTimeout(r, 1000))
+  }
+}
+
+function kv (list) {
+  const o = {}
+  for (const x of list) {
+    const i = x.indexOf('=')
+    if (i < 1) die(`expected key=value, got "${x}"`)
+    const k = x.slice(0, i)
+    const v = x.slice(i + 1)
+    try { o[k] = JSON.parse(v) } catch { o[k] = v }
+  }
+  return o
+}
+
+const need = (v, what) => (v === undefined || v === '' ? die(`missing ${what}`) : v)
+const table = (rows, cols) => {
+  const w = cols.map(c => Math.max(c.length, ...rows.map(r => String(r[c] ?? '').length)))
+  console.log(cols.map((c, i) => c.toUpperCase().padEnd(w[i])).join('  '))
+  for (const r of rows) console.log(cols.map((c, i) => String(r[c] ?? '').padEnd(w[i])).join('  '))
+}
+
+const HELP = `craftdeck – manage the Minecraft network (panel CLI, talks to ${BASE})
+
+  status                                   all servers, host, network summary
+  server list | info <id>
+  server start|stop|restart <id> [--warn S] stop/restart warn players and wait S seconds (default from settings)
+  server cmd <id> "<command>"              Paper: RCON with output, Velocity: console
+  server console <id> "<command>"          type into the console (output goes to the log)
+  server logs <id> [--tail N] [--file F]   latest.log (or an archived log)
+  server props <id> [key]                  server.properties
+  server set-prop <id> key=value ...       change server.properties (restart needed)
+  server jvm <id> [--xms 512M] [--xmx 2G] [--flags "-XX:+UseG1GC ..."]
+  server priority <id> [--cpus 0,1] [--weight 400] [--memlow 10G]
+  server autostart <id> on|off
+  server update-check <id> | update <id>   Paper/Velocity build (Fill API, sha256, old jar kept)
+  server create --id ID --name N --version 26.3 --memory 2G [--port P] [--no-velocity] [--try] [--autostart] --eula
+  server remove <id> --confirm <id>        stops, unregisters, archives the directory
+  server register --id ID --type paper|velocity --dir PATH [--name N] [--role proxy|lobby|main|server] [--tmux S] [--port P] [--velocity-name N]
+  server unregister <id>                   only removes it from the panel (nothing on disk changes)
+  priority apply                           apply all CPU/RAM priorities (servers and extra tmux sessions)
+  file list <id> [path] | file get <id> <path> | file put <id> <path> <localfile>
+  player <id> <name> kick|ban|pardon|op|deop|whitelist-add|whitelist-remove [--reason R]
+  player <id> <name> gamemode <survival|creative|adventure|spectator>
+  whitelist <id> on|off
+  plugin list <id> | search <id> <query> | install <id> <modrinth-project> [--version V]
+  plugin enable|disable|remove|update <id> <jar> | updates <id> | upload <id> <file.jar>
+  world info <id> | gamerules <id> [--dim D] | gamerule <id> <rule> <value> [--dim D]
+  world border <id> <size> [--dim D] | time <id> <day|noon|night|N> | weather <id> <clear|rain|thunder>
+  world new <id> <name> [--seed S] [--type minecraft:normal] [--generator JSON] [--archive-old]
+  world switch <id> <name> | world archive <id> <name>          (server must be stopped)
+  module list | show <id> | status <id>              modules (plugins using the craftdeck SDK): settings, actions, status
+  module providers <id> [task:NAME|service:ID ...]   show / set which tasks may provide a module (first one owns it)
+  module forget <id> [--settings]                     remove a module no service runs any more (--settings: also its values)
+  module get <id> [--scope network|group:G|task:T|service:S]   stored values of a scope (default: network)
+  module set <id> key=value ... [--scope ...]          change settings (pushed live to the services)
+  module unset <id> key ... [--scope ...]              remove values (the next scope / default applies again)
+  module action <id> <action> [key=value ...] [--service S]   run an action (default: on every service with the module)
+  kv get <network|group|task|service> [--id ID] | kv set <scope> key=value [--id ID] | kv unset <scope> key [--id ID]
+  network                                             services, groups and players as the SDK sees them
+  events [--follow]                                   recent network events (service/player/plugin events)
+  send <player-uuid> <group:NAME|service:NAME>        send a player through the proxy
+  cloud status                                        nodes (RAM), tasks, services, recent manager events
+  cloud maintenance on|off                             network maintenance flag (enforced by a plugin, e.g. a maintenance module)
+  cloud node set <id> key=value ...                    e.g. ramBudgetMb=12000 portRange=[30000,30099]
+  cloud group list | create <name> [key=value ...] | set <name> key=value ... | delete <name>
+                                                       keys: templates=[..] jvmFlags=[..] properties={..} env={..} fallback maintenance restart={..}
+  cloud task list | show <name> | create <name> key=value ... [--eula] | set <name> key=value ... | delete <name>
+                                                       keys: type version memory groups=[..] templates=[..] static minServices maxServices
+                                                       autostart enabled startOrder maintenance properties={..} env={..} envFiles=[..]
+                                                       restart={"mode":"always|on-crash|never","delaySeconds":5,"maxRestarts":3,"windowMinutes":10,"inMaintenance":"restart|stay-down"}
+                                                       autoscale={"enabled":true,"playersPerService":20,"scaleUpAt":0.8} staticDir staticServiceId ...
+  cloud task launch <name> | stop-all <name>           one more service / stop all services of a task
+  cloud service list | start|stop|restart|delete <id> | copy <id> <group/name> [--include glob] [--exclude glob]
+  cloud template list | create <group/name> [--from-server ID | --from-template G/N] | delete <group/name>
+  cloud template ls <group/name> [path] | cat <group/name> <path> | put <group/name> <path> <local-file>
+  cloud template upload <group/name> <local-file> [--path P]          file into folder P
+  cloud template unzip <group/name> <file.zip> [--path P]             unpack a ZIP (zip-slip safe)
+  cloud template world <group/name> <world.zip> [--name world]       world upload with level.dat/version check
+  cloud template download <group/name> <out.zip> [--path P] | rm <group/name> <path> | mkdir <group/name> <path>
+  cloud template modrinth <group/name> <project> [--version ID] [--mc 26.3]
+  rules list | show <id> | enable|disable|run|delete <id>
+  rules add --name N (--at ISO | --cron "0 4 * * *") --action '{"type":"broadcast","message":"Hi"}' [--action ...] [--enabled] [--no-catch-up]
+                                           actions: command {server,command} | broadcast {message} | start|stop|restart {server}
+                                                    | module {module,action,params,service?} (e.g. {"type":"module","module":"my-plugin","action":"reload"})
+  audit [--limit N] [--q text]
+  jobs | job <id>
+  settings get | set key=value ... | password set (reads stdin) | password off | token rotate | panel-restart
+  api <GET|POST|PUT|DELETE> <path> [json]   raw API access, e.g. craftdeck api GET /servers/main
+  routes                                    list all API routes
+
+Global: --json (machine readable), --actor NAME (shown in the audit log), CRAFTDECK_URL, CRAFTDECK_TOKEN, CRAFTDECK_HOME`
+
+async function main () {
+  const [g, c, ...r] = args
+  switch (g) {
+    case undefined: case 'help': case '-h': console.log(HELP); return
+    case 'status': {
+      const o = await get('/overview')
+      return out(o, (o) => {
+        table(o.servers.map(s => ({ id: s.id, name: s.name, state: s.running ? (s.ready ? 'running' : 'starting') : 'stopped', players: s.players ? s.players.length : '-', tps: s.tps ? s.tps[0] : '-', mspt: s.mspt ?? '-', ram: s.stats ? s.stats.rssMb + 'M' : '-', cpu: s.stats?.cpuPct ?? '-', version: s.version || '-', restart: s.pendingRestart ? 'pending' : '' })), ['id', 'name', 'state', 'players', 'tps', 'mspt', 'ram', 'cpu', 'version', 'restart'])
+        const h = o.host
+        console.log(`\nhost ${h.hostname}: cpu ${h.cpuPct ?? '-'}% (${h.cpuCount} cores) load ${h.load.join(' ')} ram ${Math.round((h.memory.totalMb - h.memory.availableMb) / 102.4) / 10}/${Math.round(h.memory.totalMb / 1024)}G` + (h.cpuTempC !== null ? ` temp ${h.cpuTempC}°C` : '') + (h.fanRpm ? ` fan ${h.fanRpm}rpm` : '') + (h.throttled !== null ? ` throttled ${h.throttled}` : ''))
+        if (o.network) console.log(`network: ${o.network.running}/${o.network.services} services running, ${o.network.players} players${o.network.maintenance ? ', MAINTENANCE' : ''}`)
+      })
+    }
+    case 'server': return server(c, r)
+    case 'priority': if (c === 'apply') return out(await post('/priority/apply')); break
+    case 'file': return file(c, r)
+    case 'player': {
+      const [name, action, mode] = r
+      need(c, 'server id'); need(name, 'player'); need(action, 'action')
+      return out((await post(`/servers/${c}/players/${name}/${action}`, { reason: flags.reason, mode })).output)
+    }
+    case 'whitelist': return out((await post(`/servers/${need(c, 'server id')}/whitelist`, { enabled: r[0] === 'on' })).output)
+    case 'plugin': case 'plugins': return plugin(c, r)
+    case 'world': return world(c, r)
+    case 'cloud': return cloudCmd(c, r)
+    case 'module': case 'modules': return moduleCmd(c, r)
+    case 'kv': return kvCmd(c, r)
+    case 'network': return out(await get('/cloud/network'), n => {
+      table(n.services.map(s => ({ service: s.name, task: s.task, groups: s.groups.join(','), state: s.state, players: s.players, maintenance: s.maintenance ? 'yes' : '' })), ['service', 'task', 'groups', 'state', 'players', 'maintenance'])
+      console.log('')
+      table(n.players.map(p => ({ player: p.name, uuid: p.uuid, service: p.service })), ['player', 'uuid', 'service'])
+    })
+    case 'events': {
+      if (!flags.follow) return out(await get('/events'), l => l.forEach(e => console.log(`${new Date(e.time).toISOString().slice(11, 19)} ${e.type} ${JSON.stringify(e.data)}`)))
+      const res = await fetch(BASE + '/api/v1/events?stream=1', { headers: { authorization: 'Bearer ' + token() } })
+      const dec = new TextDecoder()
+      for await (const chunk of res.body) process.stdout.write(dec.decode(chunk).replace(/^data: /gm, '').replace(/^event: .*\n/gm, ''))
+      return
+    }
+    case 'send': return out(await post(`/players/${need(c, 'player uuid')}/send`, { target: need(r[0], 'group:NAME or service:NAME') }))
+    case 'rules': return rules(c, r)
+    case 'audit': {
+      const rows = await get('/audit', { limit: flags.limit || 30, q: flags.q })
+      return out(rows, rows => table(rows.reverse().map(x => ({ time: x.ts.replace('T', ' ').slice(0, 19), source: x.source, actor: x.actor, action: x.action, target: x.target || '', ok: x.ok ? 'ok' : 'FAIL', msg: (x.message || x.details || '').slice(0, 60) })), ['time', 'source', 'actor', 'action', 'target', 'ok', 'msg']))
+    }
+    case 'jobs': return out(await get('/jobs'), js => table(js.map(j => ({ id: j.id, title: j.title, target: j.target, state: j.state, started: j.started })), ['id', 'title', 'target', 'state', 'started']))
+    case 'job': return out(await get(`/jobs/${need(c, 'job id')}`))
+    case 'settings': {
+      if (!c || c === 'get') return out(await get('/settings'))
+      if (c === 'set') return out(await put('/settings', kv(r)))
+      break
+    }
+    case 'password': {
+      if (c === 'off') return out(await post('/settings/password', { enabled: false }))
+      if (c === 'set') {
+        const pw = flags.password || readFileSync(0, 'utf8').trim()
+        return out(await post('/settings/password', { password: pw }))
+      }
+      break
+    }
+    case 'token': if (c === 'rotate') return out(await post('/settings/token')); break
+    case 'panel-restart': return out(await post('/settings/restart-panel'))
+    case 'api': {
+      const method = need(c, 'method').toUpperCase()
+      const path = need(r[0], 'path').replace(/^\/api\/v1/, '')
+      const body = r[1] ? JSON.parse(r[1]) : undefined
+      const res = await api(method, path, method === 'GET' ? undefined : (body || {}))
+      if (res && res.id && res.state === 'running') return job(res)
+      return out(res)
+    }
+    case 'routes': return out(await get('/routes'), rs => rs.forEach(x => console.log(`${x.method.padEnd(6)} ${x.path.padEnd(52)} ${x.summary}`)))
+  }
+  die(`unknown command – craftdeck help`)
+}
+
+async function server (c, r) {
+  const id = r[0]
+  switch (c) {
+    case 'list': return out(await get('/servers'), ss => table(ss.map(s => ({ id: s.id, name: s.name, type: s.type, role: s.role, state: s.running ? 'running' : 'stopped', port: s.port, tmux: s.tmux, autostart: s.autostart ? 'on' : 'off', dir: s.dir })), ['id', 'name', 'type', 'role', 'state', 'port', 'tmux', 'autostart', 'dir']))
+    case 'info': return out(await get(`/servers/${need(id, 'server id')}`))
+    case 'start': return job(await post(`/servers/${need(id, 'server id')}/start`))
+    case 'stop': case 'restart': return job(await post(`/servers/${need(id, 'server id')}/${c}`, flags.warn !== undefined ? { warnSeconds: Number(flags.warn) } : {}))
+    case 'cmd': { const o = await post(`/servers/${need(id, 'server id')}/command`, { command: need(r.slice(1).join(' '), 'command') }); return out(o.output ?? '(sent to the console)') }
+    case 'console': return out(await post(`/servers/${need(id, 'server id')}/command`, { command: need(r.slice(1).join(' '), 'command'), console: true }))
+    case 'logs': return out(await api('GET', `/servers/${need(id, 'server id')}/logs/${encodeURIComponent(flags.file || 'latest.log')}?tail=${flags.tail || 100}`, undefined, true))
+    case 'props': { const p = await get(`/servers/${need(id, 'server id')}/properties`); return out(r[1] ? p.values[r[1]] : p.values, v => typeof v === 'string' ? console.log(v) : Object.entries(v).forEach(([k, x]) => console.log(`${k}=${x}`))) }
+    case 'set-prop': return out(await put(`/servers/${need(id, 'server id')}/properties`, { changes: Object.fromEntries(Object.entries(kv(r.slice(1))).map(([k, v]) => [k, String(v)])) }))
+    case 'jvm': {
+      const s = await get(`/servers/${need(id, 'server id')}`)
+      if (!flags.xmx && !flags.xms && !flags.flags) return out(s.jvm)
+      return out(await put(`/servers/${id}/jvm`, { xms: flags.xms ?? s.jvm?.xms, xmx: flags.xmx ?? s.jvm?.xmx, flags: flags.flags !== undefined ? String(flags.flags).split(/\s+/).filter(Boolean) : s.jvm?.flags || [] }))
+    }
+    case 'priority': return out(await put(`/servers/${need(id, 'server id')}/priority`, { cpus: flags.cpus, weight: flags.weight !== undefined ? Number(flags.weight) : undefined, memoryLow: flags.memlow }))
+    case 'autostart': return out(await put(`/servers/${need(id, 'server id')}/settings`, { autostart: r[1] === 'on' }))
+    case 'update-check': return out(await get(`/servers/${need(id, 'server id')}/update`))
+    case 'update': return job(await post(`/servers/${need(id, 'server id')}/update`, flags.build ? { build: Number(flags.build) } : {}))
+    case 'create': return job(await post('/servers', {
+      id: need(flags.id, '--id'), name: need(flags.name, '--name'), mcVersion: need(flags.version, '--version'), memory: flags.memory || '2G',
+      port: flags.port ? Number(flags.port) : undefined, motd: flags.motd, maxPlayers: flags['max-players'] ? Number(flags['max-players']) : undefined,
+      gamemode: flags.gamemode, difficulty: flags.difficulty, seed: flags.seed, levelType: flags.type, viewDistance: flags['view-distance'] ? Number(flags['view-distance']) : undefined,
+      registerVelocity: !flags['no-velocity'], addToTry: !!flags.try, autostart: !!flags.autostart, eula: !!flags.eula
+    }))
+    case 'remove': return job(await del(`/servers/${need(id, 'server id')}`, { confirm: flags.confirm }))
+    case 'register': return out(await post('/servers/register', { id: need(flags.id, '--id'), name: flags.name, type: need(flags.type, '--type paper|velocity'), role: flags.role, dir: need(flags.dir, '--dir'), tmux: flags.tmux, port: flags.port ? Number(flags.port) : undefined, velocityName: flags['velocity-name'] }))
+    case 'unregister': return out(await del(`/servers/${need(id, 'server id')}/registry`))
+  }
+  die('unknown server command – craftdeck help')
+}
+
+async function file (c, r) {
+  const [id, path, local] = r
+  switch (c) {
+    case 'list': return out(await get(`/servers/${need(id, 'server id')}/files`, { path: path || '' }), d => d.entries.forEach(e => console.log(`${e.type === 'dir' ? 'd' : '-'} ${String(e.size).padStart(10)}  ${e.path}`)))
+    case 'get': return out((await get(`/servers/${need(id, 'server id')}/file`, { path: need(path, 'path') })).content, v => process.stdout.write(v))
+    case 'put': {
+      const cur = await get(`/servers/${need(id, 'server id')}/file`, { path: need(path, 'path') }).catch(() => null)
+      const content = readFileSync(need(local, 'local file') === '-' ? 0 : local, 'utf8')
+      return out(await put(`/servers/${id}/file`, { path, content, expectedMtime: cur?.mtime }))
+    }
+  }
+  die('unknown file command')
+}
+
+async function plugin (c, r) {
+  const id = r[0]
+  switch (c) {
+    case 'list': case undefined: { const d = await get(`/servers/${need(id ?? c, 'server id')}/plugins`); return out(d, d => table(d.plugins.map(p => ({ name: p.meta?.name || '?', version: p.meta?.version || '', file: p.file, enabled: p.enabled ? 'yes' : 'no' })), ['name', 'version', 'file', 'enabled'])) }
+    case 'search': { const d = await get(`/servers/${need(id, 'server id')}/modrinth/search`, { q: r.slice(1).join(' ') }); return out(d, d => table(d.hits.map(h => ({ project: h.slug, title: h.title, downloads: h.downloads, author: h.author })), ['project', 'title', 'downloads', 'author'])) }
+    case 'install': return job(await post(`/servers/${need(id, 'server id')}/modrinth/install`, { project: need(r[1], 'project'), version: flags.version }))
+    case 'enable': case 'disable': return out(await post(`/servers/${need(id, 'server id')}/plugins/${encodeURIComponent(need(r[1], 'jar'))}/${c}`))
+    case 'remove': return out(await del(`/servers/${need(id, 'server id')}/plugins/${encodeURIComponent(need(r[1], 'jar'))}`))
+    case 'updates': return out(await get(`/servers/${need(id, 'server id')}/plugins-updates`), us => table(us.map(u => ({ name: u.name, file: u.file, current: u.current || '', latest: u.latest || '', update: u.updateAvailable ? 'YES' : '' })), ['name', 'file', 'current', 'latest', 'update']))
+    case 'update': return job(await post(`/servers/${need(id, 'server id')}/plugins/${encodeURIComponent(need(r[1], 'jar'))}/update`))
+    case 'upload': {
+      const f = need(r[1], 'jar file')
+      const fd = new FormData()
+      fd.append('file', new Blob([readFileSync(f)]), basename(f))
+      return out(await api('POST', `/servers/${need(id, 'server id')}/plugins/upload`, fd))
+    }
+  }
+  if (c && !r.length) return plugin('list', [c])
+  die('unknown plugin command')
+}
+
+async function world (c, r) {
+  const id = need(r[0], 'server id')
+  const dim = flags.dim || 'minecraft:overworld'
+  switch (c) {
+    case 'info': return out(await get(`/servers/${id}/worlds`))
+    case 'gamerules': return out(await get(`/servers/${id}/worlds/gamerules`, { dim }))
+    case 'gamerule': return out((await put(`/servers/${id}/worlds/gamerule`, { dim, rule: need(r[1], 'rule'), value: need(r[2], 'value') })).output)
+    case 'border': return r[1] ? out((await put(`/servers/${id}/worlds/border`, { dim, size: Number(r[1]) })).output) : out(await get(`/servers/${id}/worlds/border`, { dim }))
+    case 'time': return out((await post(`/servers/${id}/worlds/time-weather`, { dim, time: need(r[1], 'time') })).output)
+    case 'weather': return out((await post(`/servers/${id}/worlds/time-weather`, { dim, weather: need(r[1], 'weather') })).output)
+    case 'new': return out(await post(`/servers/${id}/worlds/new`, { name: need(r[1], 'name'), seed: flags.seed, type: flags.type, generatorSettings: flags.generator, archiveOld: !!flags['archive-old'] }))
+    case 'switch': return out(await post(`/servers/${id}/worlds/switch`, { name: need(r[1], 'name') }))
+    case 'archive': return out(await post(`/servers/${id}/worlds/archive`, { name: need(r[1], 'name') }))
+  }
+  die('unknown world command')
+}
+
+
+
+
+
+
+function tref (ref) {
+  if (!/^[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_.-]*$/.test(ref || '')) die('template: group/name')
+  return `/cloud/templates/${ref}`
+}
+
+async function rawUpload (path, file) {
+  const { createReadStream, statSync } = await import('node:fs')
+  if (!existsSync(file)) die(`${file} not found`)
+  let res
+  try {
+    res = await fetch(BASE + '/api/v1' + path, {
+      method: 'PUT',
+      headers: { authorization: 'Bearer ' + token(), 'x-craftdeck-client': 'cli', 'x-craftdeck-actor': String(flags.actor || process.env.CRAFTDECK_ACTOR || 'cli'), 'content-type': 'application/octet-stream', 'content-length': String(statSync(file).size) },
+      body: createReadStream(file),
+      duplex: 'half'
+    })
+  } catch (e) { die(`panel not reachable at ${BASE} (${e.cause?.code || e.message})`) }
+  const text = await res.text()
+  if (!res.ok) { let m = text; try { m = JSON.parse(text).statusMessage || m } catch {} die(`${res.status} ${m}`) }
+  try { return JSON.parse(text) } catch { return text }
+}
+
+async function cloudCmd (c, r) {
+  const [a, b, ...rest] = r
+  switch (c) {
+    case 'status': case undefined: return out(await get('/cloud'), o => {
+      console.log(`network maintenance: ${o.maintenance ? 'ON' : 'off'}, proxy ${o.proxyRunning ? 'running' : 'stopped'}`)
+      for (const n of o.nodes) console.log(`node ${n.id} (${n.address}): ${n.usage.usedMb}/${n.ramBudgetMb} MB, ${n.usage.services}/${n.maxServices} services, ports ${n.portRange.join('-')}`)
+      table(o.tasks.map(t => ({ task: t.name, type: t.type + ' ' + t.version, mode: t.static ? 'static' : 'dynamic', groups: t.groups.join(','), min: t.minServices, max: t.maxServices, mem: t.memory, services: t.services.join(' ') || '-', flags: [t.maintenance ? 'maintenance' : '', t.autoscale?.enabled ? 'autoscale' : '', t.autostart ? 'autostart' : ''].filter(Boolean).join(',') })), ['task', 'type', 'mode', 'groups', 'min', 'max', 'mem', 'services', 'flags'])
+      if (o.services.length) { console.log(''); table(o.services.map(s => ({ service: s.id, task: s.task, state: s.state, desired: s.desired, port: s.port, players: s.players, dynamic: s.dynamic ? 'yes' : 'no' })), ['service', 'task', 'state', 'desired', 'port', 'players', 'dynamic']) }
+      if (o.events.length) { console.log(''); for (const e of o.events.slice(-8)) console.log(`${new Date(e.t).toISOString().slice(11, 19)} ${e.level === 'warn' ? '!' : ' '} ${e.msg}`) }
+    })
+    case 'maintenance': return out(await put('/cloud/maintenance', { enabled: need(a, 'on|off') === 'on' }))
+    case 'node': if (a !== 'set') die('cloud node set <id> key=value ...'); return out(await put(`/cloud/nodes/${need(b, 'node id')}`, kv(rest)))
+    case 'group': switch (a) {
+      case 'list': case undefined: return out(await get('/cloud/groups'), l => table(l.map(g => ({ group: g.name, templates: g.templates.join(' '), fallback: g.fallback, maintenance: g.maintenance, restart: g.restart ? JSON.stringify(g.restart) : '' })), ['group', 'templates', 'fallback', 'maintenance', 'restart']))
+      case 'create': return out(await post('/cloud/groups', { name: need(b, 'name'), ...kv(rest) }))
+      case 'set': return out(await put(`/cloud/groups/${need(b, 'name')}`, kv(rest)))
+      case 'delete': return out(await del(`/cloud/groups/${need(b, 'name')}`))
+    } break
+    case 'task': switch (a) {
+      case 'list': case undefined: return out(await get('/cloud/tasks'), l => table(l.map(t => ({ task: t.name, type: t.type, version: t.version, mode: t.static ? 'static' : 'dynamic', min: t.minServices, max: t.maxServices, memory: t.memory, templates: t.templates.join(' ') })), ['task', 'type', 'version', 'mode', 'min', 'max', 'memory', 'templates']))
+      case 'show': return out(await get(`/cloud/tasks/${need(b, 'name')}`))
+      case 'create': return out(await post('/cloud/tasks', { name: need(b, 'name'), ...kv(rest), eula: !!flags.eula }))
+      case 'set': return out(await put(`/cloud/tasks/${need(b, 'name')}`, kv(rest)))
+      case 'delete': return out(await del(`/cloud/tasks/${need(b, 'name')}`))
+      case 'launch': return job(await post(`/cloud/tasks/${need(b, 'name')}/launch`))
+      case 'stop-all': return job(await post(`/cloud/tasks/${need(b, 'name')}/stop-all`, { warnSeconds: flags.warn !== undefined ? Number(flags.warn) : undefined }))
+    } break
+    case 'service': switch (a) {
+      case 'list': case undefined: return out(await get('/cloud/services'), l => table(l.map(s => ({ service: s.id, task: s.task, state: s.state, desired: s.desired, port: s.port, players: s.players, dir: s.dir })), ['service', 'task', 'state', 'desired', 'port', 'players', 'dir']))
+      case 'start': case 'stop': case 'restart': case 'delete':
+        return job(await post(`/cloud/services/${need(b, 'service id')}/${a}`, { warnSeconds: flags.warn !== undefined ? Number(flags.warn) : undefined }))
+      case 'copy': return job(await post(`/cloud/services/${need(b, 'service id')}/copy-to-template`, { template: need(rest[0], 'group/name'), includes: [].concat(flags.include || []), excludes: [].concat(flags.exclude || []) }))
+    } break
+    case 'template': {
+      const ref = b
+      switch (a) {
+        case 'list': case undefined: return out(await get('/cloud/templates'), l => table(l.map(t => ({ template: t.ref, files: t.files, size: (t.bytes / 1048576).toFixed(1) + 'M', world: t.hasWorld ? 'yes' : '', usedBy: t.usedBy.join(' ') })), ['template', 'files', 'size', 'world', 'usedBy']))
+        case 'create': return out(await post('/cloud/templates', { template: need(ref, 'group/name'), from: flags['from-server'] ? { serverId: flags['from-server'] } : flags['from-template'] ? { template: flags['from-template'] } : undefined }))
+        case 'delete': tref(ref); return out(await del(tref(ref)))
+        case 'ls': return out(await get(tref(ref) + '/files', { path: rest[0] || '' }), x => x.entries.forEach(e => console.log(`${e.type === 'dir' ? 'd' : '-'} ${String(e.size).padStart(10)}  ${e.path}`)))
+        case 'cat': { const f = await get(tref(ref) + '/file', { path: need(rest[0], 'path') }); return JSON_OUT ? out(f) : process.stdout.write(f.content) }
+        case 'put': { const content = readFileSync(need(rest[1], 'local file'), 'utf8'); return out(await put(tref(ref) + '/file', { path: need(rest[0], 'path'), content })) }
+        case 'upload': { const f = need(rest[0], 'local file'); return out(await rawUpload(`${tref(ref)}/upload?mode=file&path=${encodeURIComponent(flags.path || '')}&name=${encodeURIComponent(basename(f))}`, f)) }
+        case 'unzip': return out(await rawUpload(`${tref(ref)}/upload?mode=extract&path=${encodeURIComponent(flags.path || '')}`, need(rest[0], 'zip file')))
+        case 'world': return out(await rawUpload(`${tref(ref)}/upload?mode=world&path=${encodeURIComponent(flags.name || 'world')}`, need(rest[0], 'zip file')))
+        case 'download': {
+          const target = need(rest[0], 'output file')
+          const res = await fetch(BASE + '/api/v1' + tref(ref) + '/download' + (flags.path ? '?path=' + encodeURIComponent(flags.path) : ''), { headers: { authorization: 'Bearer ' + token() } })
+          if (!res.ok) die(`${res.status} ${await res.text()}`)
+          writeFileSync(target, Buffer.from(await res.arrayBuffer()))
+          return console.log(`saved ${target}`)
+        }
+        case 'rm': return out(await post(tref(ref) + '/delete', { path: need(rest[0], 'path') }))
+        case 'mkdir': return out(await post(tref(ref) + '/mkdir', { path: need(rest[0], 'path') }))
+        case 'modrinth': return job(await post(tref(ref) + '/modrinth', { project: need(rest[0], 'project'), version: flags.version, mcVersion: flags.mc }))
+      }
+      break
+    }
+  }
+  die('unknown cloud command – craftdeck help')
+}
+
+function scopeOf () {
+  const sc = String(flags.scope || 'network')
+  const [scope, ...rest] = sc.split(':')
+  if (!['network', 'group', 'task', 'service'].includes(scope)) die('--scope network|group:NAME|task:NAME|service:ID')
+  return { scope, scopeId: rest.join(':') }
+}
+
+async function moduleCmd (c, r) {
+  const [id, ...rest] = r
+  switch (c) {
+    case 'list': case undefined: return out(await get('/modules'), l => table(l.map(m => ({ module: m.id, name: m.name, settings: m.fields, actions: m.actions.join(' '), services: m.services.join(' '), online: m.online.join(' ') })), ['module', 'name', 'settings', 'actions', 'services', 'online']))
+    case 'show': return out(await get(`/modules/${need(id, 'module id')}`), m => {
+      for (const sec of m.descriptor.schema.sections) {
+        console.log(`[${sec.label.en || sec.id}]`)
+        for (const f of sec.fields) console.log(`  ${f.key} (${f.type}) default ${JSON.stringify(f.default)} – ${f.label.en || ''}`)
+      }
+      if (m.descriptor.actions.length) console.log('actions: ' + m.descriptor.actions.map(a => a.id).join(', '))
+      for (const [scope, vals] of Object.entries(m.values)) console.log(`values ${scope}: ${JSON.stringify(vals)}`)
+    })
+    case 'providers': {
+      const mid = need(id, 'module id')
+      if (!rest.length) return out(await get(`/modules/${mid}`), m => { console.log('providers: ' + (m.providers.join(' ') || '-')); if (m.refused.length) console.log('refused:   ' + m.refused.join(' ')) })
+      return out(await put(`/modules/${mid}/providers`, { providers: rest }))
+    }
+    case 'forget': return out(await del(`/modules/${need(id, 'module id')}`, { settings: !!flags.settings }))
+    case 'status': return out(await get(`/modules/${need(id, 'module id')}/status`), st => {
+      for (const [svc, s] of Object.entries(st)) {
+        console.log(`== ${svc}`)
+        for (const [k, v] of Object.entries(s.values || {})) console.log(`  ${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`)
+        for (const t of s.tables || []) { console.log(`  -- ${t.title}`); for (const row of t.rows.slice(0, 30)) console.log('    ' + row.join(' | ')) }
+      }
+    })
+    case 'get': {
+      const { scope, scopeId } = scopeOf()
+      const m = await get(`/modules/${need(id, 'module id')}`)
+      return out(m.values[scope === 'network' ? 'network' : `${scope}:${scopeId}`] || {})
+    }
+    case 'set': return out(await put(`/modules/${need(id, 'module id')}/settings`, { ...scopeOf(), values: kv(rest) }))
+    case 'unset': return out(await put(`/modules/${need(id, 'module id')}/settings`, { ...scopeOf(), values: Object.fromEntries(rest.map(k => [k, null])) }))
+    case 'action': {
+      const [action, ...params] = rest
+      const res = await post(`/modules/${need(id, 'module id')}/actions/${need(action, 'action')}`, { params: kv(params), service: flags.service })
+      return out(res, l => l.forEach(x => console.log(`${x.ok ? 'OK  ' : 'FAIL'} ${x.service}: ${x.message}`)))
+    }
+  }
+  die('unknown module command – craftdeck help')
+}
+
+async function kvCmd (c, r) {
+  const scope = need(r[0], 'scope (network|group|task|service)')
+  switch (c) {
+    case 'get': return out(await get(`/kv/${scope}`, { id: flags.id }))
+    case 'set': { const v = kv(r.slice(1)); const [k] = Object.keys(v); return out(await put(`/kv/${scope}`, { id: flags.id, key: k, value: v[k] })) }
+    case 'unset': return out(await put(`/kv/${scope}`, { id: flags.id, key: need(r[1], 'key'), value: null }))
+  }
+  die('kv get|set|unset')
+}
+
+
+async function rules (c, r) {
+  switch (c) {
+    case 'list': case undefined: return out(await get('/automation'), d => table(d.rules.map(x => ({ id: x.id, name: x.name, enabled: x.enabled ? 'yes' : 'no', trigger: x.trigger.type === 'at' ? x.trigger.at : x.trigger.type === 'cron' ? 'cron ' + x.trigger.cron : `(${x.trigger.type} – unsupported)`, next: x.lastRun && x.trigger.type !== 'cron' ? '(done)' : x.nextRun || '-', last: x.lastRun || '-', missed: x.missed || '' })), ['id', 'name', 'enabled', 'trigger', 'next', 'last', 'missed']))
+    case 'show': return out((await get('/automation')).rules.find(x => String(x.id) === r[0]) || die('unknown rule'))
+    case 'enable': case 'disable': return out(await post(`/automation/${need(r[0], 'rule id')}/${c}`))
+    case 'run': return job(await post(`/automation/${need(r[0], 'rule id')}/run`))
+    case 'delete': return out(await del(`/automation/${need(r[0], 'rule id')}`))
+    case 'add': {
+      const trigger = flags.at ? { type: 'at', at: new Date(flags.at).toISOString() } : flags.cron ? { type: 'cron', cron: flags.cron } : die('--at or --cron required')
+      const actions = (flags.actions || []).map(a => JSON.parse(a))
+      return out(await post('/automation', { name: need(flags.name, '--name'), enabled: !!flags.enabled, catchUp: !flags['no-catch-up'], trigger, actions }))
+    }
+  }
+  die('unknown rules command')
+}
+
+main().catch(e => die(e.message))

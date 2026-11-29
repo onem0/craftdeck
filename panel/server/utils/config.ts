@@ -1,0 +1,282 @@
+// Panel configuration (~/.craftdeck/config.json) and the server registry.
+// The registry only says WHICH directories are servers and how to run them; all real server settings stay in
+// the servers' own files (server.properties, YAML/TOML configs, start.sh).
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from 'node:fs'
+import { homedir, hostname, totalmem } from 'node:os'
+import { join, resolve } from 'node:path'
+import { randomBytes } from 'node:crypto'
+
+export type ServerType = 'paper' | 'velocity'
+export type ServerRole = 'proxy' | 'lobby' | 'main' | 'server'
+
+export interface PriorityConfig {
+  cpus?: string // taskset list, e.g. "0,1" or "0-3"
+  weight?: number // systemd CPUWeight 1..10000
+  memoryLow?: string // systemd MemoryLow, e.g. "1G"
+  oomScoreAdj?: number
+}
+
+export interface ServerEntry {
+  id: string // short id used in API/CLI, e.g. "main"
+  name: string // display name
+  type: ServerType
+  role: ServerRole
+  dir: string // absolute server directory
+  tmux: string // tmux session name
+  port: number // game port (proxy: public port)
+  velocityName?: string // name in velocity.toml [servers]
+  rconPort?: number // for Paper servers (password is read from server.properties)
+  autostart?: boolean // start once after every boot (default false)
+  priority?: PriorityConfig
+  stopWarningSeconds?: number
+  // craftdeck cloud: a server that belongs to a task is a "service"
+  task?: string // task name, e.g. "Lobby"
+  group?: string // main group of the task (e.g. the name the proxy registers the service under)
+  node?: string // node id, e.g. "local"
+  dynamic?: boolean // created from templates in a temporary folder, deleted when it stops
+  desired?: 'running' | 'stopped' // what the manager keeps (crash detection)
+  createdAt?: string
+  mcVersion?: string // version override (templates / services before the first start)
+  restart?: Partial<RestartPolicy> // per-service override of the task's restart policy
+}
+
+/** What happens when a service stops without being stopped from the panel/CLI (crash, /stop in its console). */
+export interface RestartPolicy {
+  mode: 'always' | 'on-crash' | 'never' // dynamic services are replaced by a fresh one, static ones restarted
+  delaySeconds: number
+  maxRestarts: number // within windowMinutes – then it stays down (protection against restart loops)
+  windowMinutes: number
+  inMaintenance: 'restart' | 'stay-down'
+}
+
+export interface NodeEntry {
+  id: string // "local"
+  name: string
+  address: string // address the proxy uses to reach services on this node
+  ramBudgetMb: number // sum of -Xmx of all services on this node may not exceed this
+  portRange: [number, number] // game ports of dynamic services
+  rconPortRange: [number, number]
+  maxServices: number
+  servicesDir: string // folders of dynamic (tmp/) and static (static/) services
+  remote?: { url: string; tokenFile: string } // node agent (see docs/concepts.md) – not used for "local"
+}
+
+export interface GroupEntry {
+  name: string // lower case, e.g. "lobby"
+  templates: string[] // applied before the task templates ("group/name")
+  jvmFlags: string[]
+  properties: Record<string, string> // server.properties overrides
+  fallback: boolean // players land here on join/kick (proxy load balancing)
+  maintenance: boolean
+  env?: Record<string, string> // environment variables for the services (e.g. MY_PLUGIN_SERVER=lobby)
+  restart?: Partial<RestartPolicy> // default for the tasks of this group
+}
+
+export interface AutoscaleConfig {
+  enabled: boolean
+  playersPerService: number // capacity used for the load calculation
+  scaleUpAt: number // 0..1 – start another service when the average load reaches this
+  scaleDownAfterMinutes: number // stop an empty extra service after this time
+}
+
+export interface TaskEntry {
+  name: string // e.g. "Lobby" – services are "lobby-1", "lobby-2", …
+  displayName?: string
+  groups: string[] // first = main group
+  type: ServerType
+  version: string // Paper: MC version (26.3), Velocity: 4.3.1
+  build?: number // pinned build, otherwise the newest stable build when the jar is cached
+  memory: string // -Xmx, e.g. "1G"
+  jvmFlags: string[]
+  static: boolean // static = persistent folder; dynamic = fresh from templates, deleted on stop
+  staticDir?: string // static task with exactly one service in an existing folder (e.g. ~/minecraft)
+  staticServiceId?: string // id of that service (existing registered server, e.g. "main")
+  minServices: number
+  maxServices: number
+  autostart: boolean // keep minServices running also without a running proxy (and after a reboot)
+  startOrder: number // lower starts first
+  maintenance: boolean
+  templates: string[] // "group/name", applied in order (later ones overwrite)
+  properties: Record<string, string>
+  deployments: { template: string; includes: string[]; excludes: string[] }[] // copied back when a dynamic service stops
+  restart?: Partial<RestartPolicy> // overrides the group default
+  enabled: boolean // false = the manager starts no services of this task (minServices ignored)
+  autoscale: AutoscaleConfig
+  priority?: PriorityConfig
+  node: string // node id
+  maxPlayers?: number
+  stopWarningSeconds?: number
+  envFiles: string[] // sourced by start.sh (mode-600 files with KEY=value lines, e.g. database credentials)
+  env?: Record<string, string> // environment variables (override the group's)
+}
+
+export interface CloudConfig {
+  nodes: NodeEntry[]
+  groups: GroupEntry[]
+  tasks: TaskEntry[]
+  maintenance: boolean // whole network
+}
+
+export interface ExtraPriority extends PriorityConfig {
+  tmux: string
+  name: string
+}
+
+export interface PanelConfig {
+  version: 1
+  panel: {
+    port: number
+    bind: string[] // IPs or interface names (e.g. "127.0.0.1", "eth0", "tailscale0")
+    allowlist: string[] // CIDRs that may connect
+    allowedHosts: string[] // extra Host header values (hostnames)
+    language: 'de' | 'en'
+    timezone: string
+    auth: { enabled: boolean; passwordHash: string | null; sessionHours: number }
+  }
+  servers: ServerEntry[]
+  extraPriority: ExtraPriority[]
+  cloud: CloudConfig
+  integrations: {
+  }
+  network: {
+    defaultStopWarningSeconds: number
+    stopMessage?: string // announcement before a stop with players online ({server}, {seconds})
+    restartMessage?: string // announcement before a restart ({server}, {seconds})
+    newServerBaseDir: string // where the wizard creates new servers
+    portRangeStart: number
+  }
+}
+
+export const CRAFTDECK_HOME = resolve(process.env.CRAFTDECK_HOME || join(homedir(), '.craftdeck'))
+export const CONFIG_FILE = join(CRAFTDECK_HOME, 'config.json')
+export const TOKEN_FILE = join(CRAFTDECK_HOME, 'api-token')
+export const DATA_DIR = join(CRAFTDECK_HOME, 'data')
+export const BACKUP_DIR = join(CRAFTDECK_HOME, 'backups')
+export const ARCHIVE_DIR = join(CRAFTDECK_HOME, 'archive')
+export const TEMPLATES_DIR = join(CRAFTDECK_HOME, 'templates')
+export const CACHE_DIR = join(CRAFTDECK_HOME, 'cache')
+
+export const DEFAULT_ALLOWLIST = [
+  '127.0.0.0/8', '::1/128', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10', 'fc00::/7', 'fe80::/10'
+]
+
+export function expandHome (p: string): string {
+  return p.startsWith('~/') ? join(homedir(), p.slice(2)) : p
+}
+
+function defaults (): PanelConfig {
+  return {
+    version: 1,
+    panel: {
+      port: 8420,
+      bind: ['127.0.0.1'],
+      allowlist: [...DEFAULT_ALLOWLIST],
+      allowedHosts: [hostname(), `${hostname()}.local`],
+      language: 'en',
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      auth: { enabled: false, passwordHash: null, sessionHours: 24 * 7 }
+    },
+    servers: [],
+    extraPriority: [],
+    cloud: defaultCloud(),
+    integrations: {},
+    network: { defaultStopWarningSeconds: 60, newServerBaseDir: homedir(), portRangeStart: 25566 }
+  }
+}
+
+export function defaultCloud (): CloudConfig {
+  const mem = Math.floor(totalmem() / 1024 / 1024)
+  return {
+    nodes: [{
+      id: 'local',
+      name: hostname(),
+      address: '127.0.0.1',
+      ramBudgetMb: Math.max(1024, Math.floor(mem * 0.75)),
+      portRange: [30000, 30099],
+      rconPortRange: [30100, 30199],
+      maxServices: 20,
+      servicesDir: join(CRAFTDECK_HOME, 'services')
+    }],
+    groups: [],
+    tasks: [],
+    maintenance: false
+  }
+}
+
+let cached: PanelConfig | null = null
+
+export function ensureHome (): void {
+  for (const d of [CRAFTDECK_HOME, DATA_DIR, BACKUP_DIR, ARCHIVE_DIR]) {
+    if (!existsSync(d)) mkdirSync(d, { recursive: true, mode: 0o700 })
+  }
+  try { chmodSync(CRAFTDECK_HOME, 0o700) } catch {}
+}
+
+export function getConfig (): PanelConfig {
+  if (cached) return cached
+  ensureHome()
+  const d = defaults()
+  if (!existsSync(CONFIG_FILE)) {
+    cached = d
+    saveConfig(d)
+    return d
+  }
+  const raw = JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) as Partial<PanelConfig>
+  cached = {
+    ...d,
+    ...raw,
+    panel: { ...d.panel, ...(raw.panel || {}), auth: { ...d.panel.auth, ...(raw.panel?.auth || {}) } },
+    integrations: { ...d.integrations, ...(raw.integrations || {}) },
+    network: { ...d.network, ...(raw.network || {}) },
+    servers: raw.servers || [],
+    extraPriority: raw.extraPriority || [],
+    cloud: { ...d.cloud, ...(raw.cloud || {}) }
+  }
+  return cached
+}
+
+export function saveConfig (c: PanelConfig): void {
+  ensureHome()
+  const tmp = CONFIG_FILE + '.tmp'
+  writeFileSync(tmp, JSON.stringify(c, null, 2) + '\n', { mode: 0o600 })
+  renameSync(tmp, CONFIG_FILE)
+  cached = c
+}
+
+export function updateConfig (fn: (c: PanelConfig) => void): PanelConfig {
+  const c = structuredClone(getConfig())
+  fn(c)
+  saveConfig(c)
+  return c
+}
+
+export function reloadConfig (): PanelConfig {
+  cached = null
+  return getConfig()
+}
+
+export function getServer (id: string): ServerEntry {
+  const s = getConfig().servers.find(x => x.id === id)
+  if (!s) throw createError({ statusCode: 404, statusMessage: `Unknown server: ${id}` })
+  return s
+}
+
+export function proxyServer (): ServerEntry | undefined {
+  return getConfig().servers.find(s => s.type === 'velocity')
+}
+
+// ---------------------------------------------------------------- API token (CLI)
+
+export function readToken (): string {
+  ensureHome()
+  if (!existsSync(TOKEN_FILE)) return rotateToken()
+  return readFileSync(TOKEN_FILE, 'utf8').trim()
+}
+
+export function rotateToken (): string {
+  ensureHome()
+  const t = 'cdk_' + randomBytes(24).toString('base64url')
+  writeFileSync(TOKEN_FILE, t + '\n', { mode: 0o600 })
+  chmodSync(TOKEN_FILE, 0o600)
+  return t
+}

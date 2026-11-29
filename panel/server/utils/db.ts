@@ -1,0 +1,75 @@
+// SQLite storage for panel data (audit log, sessions, automation rules, settings, SDK modules, key-value store).
+// Uses node:sqlite (built into Node >= 22.13), so no native module has to be compiled.
+import { DatabaseSync } from 'node:sqlite'
+import { join } from 'node:path'
+import { chmodSync } from 'node:fs'
+
+let db: DatabaseSync | null = null
+
+const MIGRATIONS: string[] = [
+  `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS audit (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     ts TEXT NOT NULL,
+     source TEXT NOT NULL,      -- ui | cli | api | scheduler | system
+     actor TEXT NOT NULL,       -- e.g. ui@192.168.1.5, cli, scheduler
+     action TEXT NOT NULL,      -- e.g. server.restart
+     target TEXT,               -- e.g. main
+     details TEXT,              -- JSON
+     ok INTEGER NOT NULL DEFAULT 1,
+     message TEXT
+   );
+   CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);
+   CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, created TEXT NOT NULL, expires TEXT NOT NULL, ip TEXT);
+   CREATE TABLE IF NOT EXISTS rules (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     name TEXT NOT NULL,
+     enabled INTEGER NOT NULL DEFAULT 0,
+     trigger TEXT NOT NULL,     -- JSON: {type:'at', at} | {type:'cron', cron}
+     actions TEXT NOT NULL,     -- JSON array
+     catch_up INTEGER NOT NULL DEFAULT 1,
+     last_run TEXT,
+     last_result TEXT,
+     missed TEXT,
+     created TEXT NOT NULL,
+     updated TEXT NOT NULL
+   );`,
+  // craftdeck SDK: modules (descriptor reported by plugins), their settings per scope, key-value store, service tokens
+  `CREATE TABLE IF NOT EXISTS modules (id TEXT PRIMARY KEY, name TEXT NOT NULL, descriptor TEXT NOT NULL, updated TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS module_settings (
+     module TEXT NOT NULL, scope TEXT NOT NULL, scope_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated TEXT NOT NULL,
+     PRIMARY KEY (module, scope, scope_id, key)
+   );
+   CREATE TABLE IF NOT EXISTS kv (
+     scope TEXT NOT NULL, scope_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated TEXT NOT NULL,
+     PRIMARY KEY (scope, scope_id, key)
+   );
+   CREATE TABLE IF NOT EXISTS service_tokens (service TEXT PRIMARY KEY, hash TEXT NOT NULL, created TEXT NOT NULL);`,
+  // which tasks (or task-less services) may provide a module: JSON array of "task:<name>" / "service:<id>";
+  // NULL = not bound yet (bound to the first provider that registers it)
+  `ALTER TABLE modules ADD COLUMN providers TEXT;`
+]
+
+export function useDb (): DatabaseSync {
+  if (db) return db
+  ensureHome()
+  const file = join(DATA_DIR, 'craftdeck.db')
+  db = new DatabaseSync(file)
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;')
+  try { chmodSync(file, 0o600) } catch {}
+  const row = db.prepare('PRAGMA user_version').get() as { user_version: number }
+  for (let v = row.user_version; v < MIGRATIONS.length; v++) {
+    db.exec(MIGRATIONS[v]!)
+    db.exec(`PRAGMA user_version = ${v + 1}`)
+  }
+  return db
+}
+
+export function getSetting (key: string): string | undefined {
+  const r = useDb().prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined
+  return r?.value
+}
+
+export function setSetting (key: string, value: string): void {
+  useDb().prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value)
+}
