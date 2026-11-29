@@ -89,8 +89,12 @@ check("autoscaling started a second lobby service", two, [s["id"] for s in two o
 c.close()
 time.sleep(2)
 victim = sorted(running("Lobby"), key=lambda s: s["id"])[0]
-subprocess.run(["tmux", "send-keys", "-t", f"cd-{victim['id']}", "-l", "stop"], check=False)
-subprocess.run(["tmux", "send-keys", "-t", f"cd-{victim['id']}", "Enter"], check=False)
+# the tmux session name comes from the test node (it contains a hash of CRAFTDECK_HOME) – never build it here,
+# "cd-<id>" may be a service of another node on the same machine
+sess = api("GET", f"/servers/{victim['id']}")["tmux"]
+assert victim["dir"].startswith(os.path.realpath(HOME)) or victim["dir"].startswith(HOME), "victim is not a service of the test node"
+subprocess.run(["tmux", "send-keys", "-t", f"={sess}:", "-l", "stop"], check=True)
+subprocess.run(["tmux", "send-keys", "-t", f"={sess}:", "Enter"], check=True)
 # the replacement may get the same (lowest free) id – compare the folders, they have a random suffix
 gone = wait(lambda: all(s["dir"] != victim["dir"] for s in services().values()), 90, 2)
 check(f"/stop in {victim['id']}: the dynamic service is removed", gone)
