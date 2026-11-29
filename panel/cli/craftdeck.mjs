@@ -176,6 +176,19 @@ const HELP = `craftdeck – manage the Minecraft network (panel CLI, talks to ${
   api <GET|POST|PUT|DELETE> <path> [json]   raw API access, e.g. craftdeck api GET /servers/main
   routes                                    list all API routes
   version                                   running craftdeck version (id, commit) and this CLI's version
+  setup                                     first-run state (proxy, lobby, EULA) – asks interactively when needed
+  setup --eula [--proxy-port P] [--lobby-memory 1G]   accept the Minecraft EULA (https://aka.ms/MinecraftEULA), create what is missing
+  setup proxy [--port P]                    create the default proxy (only when there is none)
+  perms status | enable | disable           network permissions (LuckPerms on every service, docs/permissions.md)
+  perms storage key=value ... | password (stdin) | luckperms [version] | container [--port 5432]
+  perms groups | group <g> [create|delete|set <node> [true|false]|unset <node>|parent add|remove <p>|weight <n>
+                 |prefix|suffix <text> [--priority N]|meta set <k> <v>|meta unset <k>|displayname <text>]
+  perms users | user <name> [group add|remove <g>|set <node> [true|false]|unset <node>|primary <g>|promote|demote <track>]
+       node options: --server S --world W --duration 7d|12h|30m (temporary)
+  perms who <node> | check <player> <node>  who has a node | effective value on every service
+  perms tracks | track <t> [create|delete|append <g>|remove <g>]
+  proxy get | set key=value ...             server list, tab list and maintenance texts (bridge settings, docs/proxy.md)
+  proxy placeholders                        placeholders usable in those texts
   update status | check                     craftdeck updates: installed version, channel, available update, versions
   update apply [version]                    install + switch + restart ONLY the panel (release tag, commit or installed id)
   update rollback [version] | skip [version]   back to the previous/an installed version | do not offer a version
@@ -262,6 +275,9 @@ async function main () {
       return out({ ...(await get('/system/version')), cli: cliVersion }, v => console.log(`craftdeck ${v.id}${v.commit ? ` (${v.commit.slice(0, 7)})` : ''}${v.startupOk ? '' : ' – startup failed: ' + v.startupError} · CLI ${v.cli}`))
     }
     case 'update': case 'updates': return updateCmd(c, r)
+    case 'setup': return setupCmd(c, r)
+    case 'perms': case 'permissions': return permsCmd(c, r)
+    case 'proxy': return proxyCmd(c, r)
     case 'routes': return out(await get('/routes'), rs => rs.forEach(x => console.log(`${x.method.padEnd(6)} ${x.path.padEnd(52)} ${x.summary}`)))
   }
   die(`unknown command – craftdeck help`)
@@ -563,6 +579,137 @@ async function updateCmd (c, r) {
     }
     case 'rolling': return job(await post(`/updates/rolling/${need(r[0], 'task')}`, flags.warn !== undefined ? { warnSeconds: Number(flags.warn) } : {}))
     default: die('craftdeck update status|check|apply|rollback|skip|channel|set|bridges|bridge|rolling')
+  }
+}
+
+// ---------------------------------------------------------------- setup
+
+async function ask (question, def = '') {
+  const rl = (await import('node:readline/promises')).createInterface({ input: process.stdin, output: process.stdout })
+  const a = (await rl.question(`${question}${def ? ` [${def}]` : ''}: `)).trim()
+  rl.close()
+  return a || def
+}
+
+function printSetup (st) {
+  console.log(`setup      ${st.done ? 'done' : 'not finished'}${st.eulaAccepted ? ' (EULA accepted)' : ''}`)
+  console.log(`proxy      ${st.proxy ? `${st.proxy.id} port ${st.proxy.port} ${st.proxy.running ? 'running' : 'stopped'}` : st.bootstrapping ? 'being created …' : 'none'}`)
+  console.log(`lobby      ${st.lobby ? `group ${st.lobby.group}, task ${st.lobby.task || '-'}, ${st.lobby.running} running` : 'none'}`)
+  if (st.bootstrapError) console.log(`error      ${st.bootstrapError}`)
+  if (st.proxy) console.log(`connect    ${st.proxy.addresses.join('  ')}`)
+}
+
+async function setupCmd (c, r) {
+  if (c === 'proxy') return job(await post('/setup/proxy', flags.port ? { port: Number(flags.port) } : {}))
+  const st = await get('/setup')
+  let eula = !!flags.eula
+  if (!eula && (st.done || !process.stdin.isTTY || JSON_OUT)) return out(st, printSetup)
+  if (!eula) {
+    printSetup(st)
+    console.log('\nMinecraft servers need the Minecraft EULA: https://aka.ms/MinecraftEULA')
+    eula = /^y(es)?$/i.test(await ask('Do you accept it? (yes/no)', 'no'))
+    if (!eula) die('not accepted – nothing changed')
+    if (!flags['proxy-port']) flags['proxy-port'] = await ask('Proxy port', String(st.proxy?.port || st.suggestedPort))
+    if (!flags['lobby-memory']) flags['lobby-memory'] = await ask('Lobby memory (e.g. 1G)', '1G')
+  }
+  const res = await job(await post('/setup', { eula: true, proxyPort: flags['proxy-port'] ? Number(flags['proxy-port']) : undefined, lobbyMemory: flags['lobby-memory'] }))
+  if (!JSON_OUT && res?.result?.addresses?.length) console.log(`\nPlayers connect to: ${res.result.addresses.join('  ')}`)
+}
+
+// ---------------------------------------------------------------- permissions
+
+function nodeOpts () {
+  const contexts = {}
+  if (flags.server) contexts.server = flags.server
+  if (flags.world) contexts.world = flags.world
+  const o = { contexts }
+  if (flags.duration) {
+    const m = /^(\d+)([smhdw])$/.exec(String(flags.duration))
+    if (!m) die('--duration like 30m, 12h, 7d, 2w')
+    o.duration = Number(m[1]) * { s: 1, m: 60, h: 3600, d: 86400, w: 604800 }[m[2]]
+  }
+  return o
+}
+const pval = v => v === undefined ? true : !/^(false|0|no)$/i.test(v)
+
+async function permsCmd (c, r) {
+  const apply = async b => out(await post('/permissions/apply', b), x => console.log(x.message || 'ok'))
+  switch (c) {
+    case 'status': case undefined: return out(await get('/permissions'), s => {
+      console.log(`permissions ${s.enabled ? 'ON' : 'off'} · LuckPerms ${s.luckperms.paper?.version || '(newest on first use)'} · storage ${s.storage.type} ${s.storage.address}/${s.storage.database} as ${s.storage.username} (password file ${s.storage.credentialsExists ? 'ok' : 'MISSING'}) · messaging ${s.messaging} · proxy ${s.proxy || '-'}`)
+      table(s.services.map(x => ({ service: x.service, context: x.context, jar: x.jar || '-', current: x.current ? 'yes' : 'no', env: x.envSourced ? 'yes' : 'NO', live: x.luckperms ? `${x.luckperms.version} server=${x.luckperms.server}` : '-' })), ['service', 'context', 'jar', 'current', 'env', 'live'])
+    })
+    case 'enable': case 'disable': return out(await put('/permissions/settings', { enabled: c === 'enable' }), () => console.log(`permissions ${c}d – applied on the next start of each service`))
+    case 'storage': {
+      const kvs = kv(r)
+      return out(await put('/permissions/settings', { storage: kvs }))
+    }
+    case 'password': return out(await put('/permissions/settings', { password: flags.password || readFileSync(0, 'utf8').trim() }), () => console.log('password stored (mode 600)'))
+    case 'luckperms': return out(await post('/permissions/luckperms', r[0] ? { version: r[0] } : {}), s => console.log(`LuckPerms ${s.luckperms.paper?.version} – installed on the next start of each service`))
+    case 'container': return job(await post('/permissions/container', flags.port ? { port: Number(flags.port) } : {}))
+    case 'groups': return out(await get('/permissions/overview'), o => table(o.groups.map(g => ({ group: g.name, weight: g.weight, prefix: g.prefix, parents: g.parents.join(','), nodes: g.nodes })), ['group', 'weight', 'prefix', 'parents', 'nodes']))
+    case 'group': {
+      const [g, a, x, y] = r
+      need(g, 'group')
+      switch (a) {
+        case undefined: case 'info': return out(await get(`/permissions/groups/${encodeURIComponent(g)}`), d => { console.log(`${d.name} weight ${d.weight}${d.displayName ? ' (' + d.displayName + ')' : ''}`); table(d.nodes.map(n => ({ type: n.type, node: n.key, value: n.value, contexts: JSON.stringify(n.contexts), expiry: n.expiry ? new Date(n.expiry * 1000).toISOString() : '' })), ['type', 'node', 'value', 'contexts', 'expiry']) })
+        case 'create': case 'delete': return apply({ op: `group.${a}`, group: g })
+        case 'set': return apply({ op: 'group.node.set', group: g, node: need(x, 'node'), value: pval(y), ...nodeOpts() })
+        case 'unset': return apply({ op: 'group.node.unset', group: g, node: need(x, 'node'), ...nodeOpts() })
+        case 'parent': return apply({ op: `group.parent.${need(x, 'add|remove')}`, group: g, parent: need(y, 'parent group'), ...nodeOpts() })
+        case 'weight': return apply({ op: 'group.weight', group: g, weight: Number(need(x, 'weight')) })
+        case 'prefix': case 'suffix': return apply({ op: `group.${a}`, group: g, value: x || '', priority: Number(flags.priority || 100), ...nodeOpts() })
+        case 'displayname': return apply({ op: 'group.displayname', group: g, value: x || '' })
+        case 'meta': return apply({ op: `group.meta.${need(x, 'set|unset')}`, group: g, key: need(y, 'key'), value: r[4] || '', ...nodeOpts() })
+        default: die('perms group <g> [info|create|delete|set|unset|parent|weight|prefix|suffix|displayname|meta]')
+      }
+      break
+    }
+    case 'users': return out(await get('/permissions/users'), l => table(l.map(u => ({ player: u.name, uuid: u.uuid, groups: u.groups.join(', ') })), ['player', 'uuid', 'groups']))
+    case 'user': {
+      const [u, a, x, y] = r
+      need(u, 'player')
+      switch (a) {
+        case undefined: case 'info': return out(await get(`/permissions/users/${encodeURIComponent(u)}`), d => { console.log(`${d.name} (${d.uuid}) primary group ${d.primaryGroup}`); table(d.nodes.map(n => ({ type: n.type, node: n.key, value: n.value, contexts: JSON.stringify(n.contexts), expiry: n.expiry ? new Date(n.expiry * 1000).toISOString() : '' })), ['type', 'node', 'value', 'contexts', 'expiry']) })
+        case 'group': return apply({ op: `user.group.${need(x, 'add|remove')}`, user: u, group: need(y, 'group'), ...nodeOpts() })
+        case 'set': return apply({ op: 'user.node.set', user: u, node: need(x, 'node'), value: pval(y), ...nodeOpts() })
+        case 'unset': return apply({ op: 'user.node.unset', user: u, node: need(x, 'node'), ...nodeOpts() })
+        case 'primary': return apply({ op: 'user.primary', user: u, group: need(x, 'group') })
+        case 'promote': case 'demote': return apply({ op: `user.${a}`, user: u, track: need(x, 'track'), ...nodeOpts() })
+        default: die('perms user <name> [info|group add|remove|set|unset|primary|promote|demote]')
+      }
+      break
+    }
+    case 'who': return out(await get('/permissions/who', { node: need(r[0], 'node') }), l => table(l.map(h => ({ type: h.type, name: h.name, value: h.value, contexts: JSON.stringify(h.contexts || {}), how: h.inherited ? 'inherited' : 'direct' })), ['type', 'name', 'value', 'contexts', 'how']))
+    case 'check': return out(await get('/permissions/check', { user: need(r[0], 'player'), node: need(r[1], 'node') }), l => table(l.map(x => ({ service: x.service, context: x.server || '', result: x.ok ? x.result : 'error: ' + x.message })), ['service', 'context', 'result']))
+    case 'tracks': return out(await get('/permissions/overview'), o => table(o.tracks.map(t => ({ track: t.name, groups: t.groups.join(' > ') })), ['track', 'groups']))
+    case 'track': {
+      const [t, a, x] = r
+      need(t, 'track')
+      if (['create', 'delete'].includes(a)) return apply({ op: `track.${a}`, track: t })
+      if (['append', 'remove'].includes(a)) return apply({ op: `track.${a}`, track: t, group: need(x, 'group') })
+      die('perms track <t> create|delete|append <g>|remove <g>')
+      break
+    }
+    default: die('craftdeck perms status|enable|disable|storage|password|luckperms|container|groups|group|users|user|who|check|tracks|track')
+  }
+}
+
+// ---------------------------------------------------------------- proxy
+
+async function proxyCmd (c, r) {
+  switch (c) {
+    case 'get': case undefined: return out(await get('/modules/bridge'), m => {
+      const v = { ...(m.values?.network || {}) }
+      for (const sec of m.descriptor.schema.sections) {
+        if (!['maintenance', 'motd', 'tablist', 'hub'].includes(sec.id)) continue
+        console.log(`[${sec.label.en || sec.id}]`)
+        for (const f of sec.fields) console.log(`  ${f.key} = ${JSON.stringify(f.key in v ? v[f.key] : f.default)}${f.key in v ? '' : '  (default)'}`)
+      }
+    })
+    case 'set': return out(await put('/modules/bridge/settings', { scope: 'network', scopeId: '', values: kv(r) }), () => console.log('saved – the proxy applies it now'))
+    case 'placeholders': return out(await get('/proxy/placeholders'), p => { console.log('built-in: ' + p.builtin.map(x => `{${x}}`).join(' ')); for (const [k, v] of Object.entries(p.network)) console.log(`{${k}} = ${v}`) })
+    default: die('craftdeck proxy get|set key=value ...|placeholders')
   }
 }
 

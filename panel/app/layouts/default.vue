@@ -19,6 +19,8 @@
     </UDashboardSidebar>
     <slot />
     <UpdateBanner />
+    <ProxyBanner />
+    <SetupDialog />
   </UDashboardGroup>
 </template>
 
@@ -34,6 +36,8 @@ const items = computed(() => [[
   { label: t('nav.dashboard'), icon: 'i-lucide-layout-dashboard', to: '/' },
   { label: t('nav.cloud'), icon: 'i-lucide-cloud', to: '/cloud' },
   { label: t('nav.servers'), icon: 'i-lucide-server', to: '/servers' },
+  { label: t('nav.proxy'), icon: 'i-lucide-radio-tower', to: '/proxy' },
+  { label: t('nav.permissions'), icon: 'i-lucide-shield-check', to: '/permissions' },
   { label: t('nav.modules'), icon: 'i-lucide-puzzle', to: '/modules' },
   { label: t('nav.automation'), icon: 'i-lucide-calendar-clock', to: '/automation' },
   { label: t('nav.audit'), icon: 'i-lucide-scroll-text', to: '/audit' },
