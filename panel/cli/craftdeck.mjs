@@ -185,7 +185,7 @@ async function main () {
       return out(o, (o) => {
         table(o.servers.map(s => ({ id: s.id, name: s.name, state: s.running ? (s.ready ? 'running' : 'starting') : 'stopped', players: s.players ? s.players.length : '-', tps: s.tps ? s.tps[0] : '-', mspt: s.mspt ?? '-', ram: s.stats ? s.stats.rssMb + 'M' : '-', cpu: s.stats?.cpuPct ?? '-', version: s.version || '-', restart: s.pendingRestart ? 'pending' : '' })), ['id', 'name', 'state', 'players', 'tps', 'mspt', 'ram', 'cpu', 'version', 'restart'])
         const h = o.host
-        console.log(`\nhost ${h.hostname}: cpu ${h.cpuPct ?? '-'}% (${h.cpuCount} cores) load ${h.load.join(' ')} ram ${Math.round((h.memory.totalMb - h.memory.availableMb) / 102.4) / 10}/${Math.round(h.memory.totalMb / 1024)}G` + (h.cpuTempC !== null ? ` temp ${h.cpuTempC}°C` : '') + (h.fanRpm ? ` fan ${h.fanRpm}rpm` : '') + (h.throttled !== null ? ` throttled ${h.throttled}` : ''))
+        console.log(`\nhost ${h.hostname}: cpu ${h.cpuPct ?? '-'}% (${h.cpuCount} cores) load ${h.load.join(' ')} ram ${Math.round((h.memory.totalMb - h.memory.availableMb) / 102.4) / 10}/${Math.round(h.memory.totalMb / 1024)}G` + (h.cpuTempC !== null ? ` temp ${h.cpuTempC}°C` : '') + (h.fanRpm ? ` fan ${h.fanRpm}rpm` : ''))
         if (o.network) console.log(`network: ${o.network.running}/${o.network.services} services running, ${o.network.players} players${o.network.maintenance ? ', MAINTENANCE' : ''}`)
       })
     }
