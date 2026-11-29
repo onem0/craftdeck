@@ -16,6 +16,7 @@ cd panel && pnpm install && pnpm dev          # UI + API on http://localhost:300
 npx nuxt build                                # production build in panel/.output (started by panel/bin/server.mjs)
 node cli/craftdeck.mjs help
 
+scripts/install.sh --home /tmp/net --prefix /tmp/prog --service craftdeck-dev --no-cli --port 8430   # a full install of the checkout
 ./build.sh                                    # sdk/dist/craftdeck-sdk-<v>.jar, dist/CraftdeckBridge-<v>.jar, dist/craftdeck-bridge-velocity-<v>.jar
 PAPER_LIBS=/path/to/paper/libraries VELOCITY_JAR=/path/to/velocity.jar ./build.sh bridge-paper   # use existing jars
 scripts/release.sh                            # release/: tarball with the prebuilt panel, jars, SHA256SUMS
@@ -52,6 +53,7 @@ services get the Paper bridge.
 | `PLAYWRIGHT=<path to playwright> node test/panel-e2e.mjs http://127.0.0.1:8421` | the panel in a headless browser: dashboard, cloud, module settings, console, files, plugins, wizard, automation |
 | `CRAFTDECK_HOME=<test home> TEST_PORT=25599 python3 test/scenario_cloud.py` | with the Minecraft test client (`test/mctest.py`, protocol of Minecraft 26.3, offline mode only): join → fallback lobby, player tracking, sending, crash of a static service (restart policy, fallback of its players), `/stop` in a dynamic service (replacement), autoscaling up and down, panel restart without stopping servers |
 | `CRAFTDECK_HOME=<home> PROXY_PORT=25565 python3 test/checks.py` | MOTD ping, online mode of the proxy, every Paper backend refuses direct connections |
+| `test/update-test.sh setup source bridges broken crash ui rollback release branch cleanup` | the self-update end to end on its own test installation (own program folder, network folder, systemd service and port, scratch git clone): source update with the service running on, rolling bridge replacement, a broken build, a version that fails after the restart (automatic rollback + database restore), banner and buttons in the browser, manual rollback, a release from a fake GitHub (tampered package rejected), the branch channel |
 | `node test/screenshots.mjs http://127.0.0.1:8421 docs/screenshots` | README screenshots (personal data is replaced before the shot) |
 
 `mctest.py` speaks just enough of the protocol for these tests (login, configuration, play: chat, commands, entity

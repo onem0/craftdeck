@@ -89,7 +89,8 @@ permissions.
   restarts; they reconnect on their own.
 
 Its own settings appear in the panel like those of any plugin (module `bridge`): fallback groups, hub commands and
-messages.
+messages. Every craftdeck version ships its bridge jars; the Updates page shows which services run an older bridge
+and swaps them without surprises (see [updates](updates.md#bridges)).
 
 ## Network state for plugins
 

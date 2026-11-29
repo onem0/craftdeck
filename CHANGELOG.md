@@ -2,6 +2,37 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] – 2026-11-29
+
+### Added
+- **Self-update** of craftdeck from the panel, the CLI (`craftdeck update …`) and the API (`/api/v1/updates`):
+  - channels `release` (GitHub releases, verified with `SHA256SUMS`), `source` (every new commit on a branch of a local
+    git checkout, built on the machine) and `branch` (a GitHub branch, mirrored and built on the machine);
+  - periodic check and *Check now*; a banner with *Update & restart*, *Details*, *Later*, *Skip this version*;
+  - every update is installed into its own version folder, smoke-tested against copies of config and database,
+    switched atomically, and only the panel service restarts – Minecraft services keep running; a failed health check
+    switches back automatically (and restores the database snapshot if the schema changed); failed versions are marked;
+  - rollback to any installed version, the last versions are kept; optional automatic installation of panel updates
+    in a time window; audit entries for every step.
+- **Bridge updates:** bridge jars carry a fingerprint of their sources; the panel shows outdated bridges per service and
+  swaps them now (restart with warning), on the next restart, or rolling for dynamic tasks (empty services first,
+  a new service before an old one stops). New dynamic services always get the shipped bridge, also when a template
+  brings an older one.
+- `craftdeck version`, `/api/v1/system/version` (health check).
+- Node setting `tmuxPrefix` for the tmux session names of services.
+
+### Changed
+- **Program and network are separate folders:** the program lives in `~/.local/share/<service>/versions/<id>` with
+  `current` pointing to the active version; the network folder (`CRAFTDECK_HOME`) only holds data. The installer
+  (`--home`, `--prefix`, `--service`, `--cli`) supports several networks per machine and moves an old installation
+  out of the network folder. Bridge jars come from the program folder (no more `CRAFTDECK_HOME/bridge`).
+- Paths inside the network folder are stored relative to it in `config.json` – the folder can be moved as a whole.
+- `scripts/release.sh` writes a `build.json` manifest (version, build id, commit, repository, bridge fingerprints) and
+  can build any commit (`CRAFTDECK_BUILD_ID`, `CRAFTDECK_RELEASE_OUT`).
+
+### Fixed
+- `craftdeck status` printed "throttled undefined".
+
 ## [0.2.0] – 2026-11-29
 
 craftdeck becomes a small Minecraft cloud. The core no longer contains any game logic: lobbies, gates, permissions

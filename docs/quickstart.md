@@ -21,14 +21,15 @@ From a release (prebuilt):
 
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing          # next to the downloaded files
-tar -xzf craftdeck-0.2.0.tar.gz && cd craftdeck-0.2.0
-scripts/install.sh --bind "127.0.0.1"             # add a LAN interface (e.g. eth0) or tailscale0 if you need it
+tar -xzf craftdeck-0.3.0.tar.gz && cd craftdeck-0.3.0
+scripts/install.sh --home ~/network --bind "127.0.0.1"   # add a LAN interface (e.g. eth0) or tailscale0 if you need it
 ```
 
-From source: `git clone … && cd craftdeck && ./build.sh && scripts/install.sh`.
+From source: `git clone … && cd craftdeck && scripts/install.sh --home ~/network`.
 
-The installer creates the systemd user service `craftdeck`, the CLI `~/.local/bin/craftdeck` and copies the bridge
-plugins to `~/.craftdeck/bridge/`. Open `http://127.0.0.1:8420` (or the address you bound). To start it at boot
+`--home` is the network folder (`CRAFTDECK_HOME`: config, database, templates, services …; default `~/.craftdeck`);
+the program goes to `~/.local/share/craftdeck` (`versions/` + `current`, see [updates](updates.md)). The installer
+creates the systemd user service `craftdeck` and the CLI `~/.local/bin/craftdeck`. Open `http://127.0.0.1:8420` (or the address you bound). To start it at boot
 without a login: `sudo loginctl enable-linger $USER`. The settings page lists the detected network interfaces
 (loopback, private LAN, Tailscale) – the panel is for your LAN/VPN only, never bind it to a public address.
 
@@ -37,12 +38,12 @@ without a login: `sudo loginctl enable-linger $USER`. The settings page lists th
 The proxy is a static task with its own folder. Download Velocity with a checksum check:
 
 ```sh
-mkdir -p ~/network/proxy/plugins && cd ~/network/proxy
+mkdir -p ~/network/services/static/proxy/plugins && cd ~/network/services/static/proxy   # static services may live inside the network folder
 J=$(curl -fsSL https://fill.papermc.io/v3/projects/velocity/versions/4.3.1/builds/latest)
 URL=$(echo "$J" | python3 -c 'import json,sys; print(json.load(sys.stdin)["downloads"]["server:default"]["url"])')
 SHA=$(echo "$J" | python3 -c 'import json,sys; print(json.load(sys.stdin)["downloads"]["server:default"]["checksums"]["sha256"])')
 curl -fsSL -o velocity.jar "$URL" && echo "$SHA  velocity.jar" | sha256sum -c
-cp ~/.craftdeck/bridge/craftdeck-bridge-velocity-*.jar plugins/
+cp ~/.local/share/craftdeck/current/dist/craftdeck-bridge-velocity-*.jar plugins/
 printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"\nexec java -Xms256M -Xmx512M -jar velocity.jar\n' > start.sh && chmod +x start.sh
 ```
 
@@ -61,7 +62,7 @@ try = []                     # the bridge picks the server on join (fallback gro
 `chmod 600 forwarding.secret`. Register it and make it a static task:
 
 ```sh
-craftdeck server register --id proxy --type velocity --role proxy --dir ~/network/proxy --tmux proxy --port 25565
+craftdeck server register --id proxy --type velocity --role proxy --dir ~/network/services/static/proxy --tmux proxy --port 25565
 craftdeck cloud group create proxy
 craftdeck cloud task create Proxy type=velocity version=4.3.1 memory=512M 'groups=["proxy"]' static=true staticServiceId=proxy
 ```
@@ -77,7 +78,7 @@ craftdeck server register --id main --type paper --role main --dir ~/minecraft -
 …or create one with the wizard (panel → Servers → New, or `craftdeck server create --id main … --eula`). Behind
 the proxy it needs `online-mode=false`, `server-ip=127.0.0.1` and Velocity forwarding enabled in
 `config/paper-global.yml` (`proxies.velocity.enabled: true`, `online-mode: true`, secret from the environment
-`PAPER_VELOCITY_SECRET`); the wizard does all of that. Copy `~/.craftdeck/bridge/CraftdeckBridge-*.jar` into its
+`PAPER_VELOCITY_SECRET`); the wizard does all of that. Copy `~/.local/share/craftdeck/current/dist/CraftdeckBridge-*.jar` into its
 `plugins/`, then:
 
 ```sh

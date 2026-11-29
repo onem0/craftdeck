@@ -56,7 +56,9 @@ const browser = await chromium.launch()
   if (host) rules.push([`\\b${host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, HOST_ALIAS])
   await ctx.close()
 }
+const ONLY = process.env.SHOTS ? new Set(process.env.SHOTS.split(',')) : null // e.g. SHOTS=update-banner,updates
 async function shoot (name, path, { width = 1440, height = 900, wait = 2500, before } = {}) {
+  if (ONLY && !ONLY.has(name)) return
   const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: 'dark', locale: 'en-GB', deviceScaleFactor: width < 600 ? 2 : 1 })
   await ctx.addInitScript(() => localStorage.setItem('craftdeck-lang', 'en'))
   const page = await ctx.newPage()
@@ -74,7 +76,13 @@ async function shoot (name, path, { width = 1440, height = 900, wait = 2500, bef
   }
 }
 
-await shoot('dashboard', '/')
+await shoot('dashboard', '/', { before: async (p) => {
+  // no update banner on the dashboard shot
+  await p.evaluate(() => { for (const el of document.querySelectorAll('.fixed.inset-x-0.top-3')) el.remove() })
+} })
+// only when an update is available on this node
+await shoot('update-banner', '/', { width: 1440, height: 420 })
+await shoot('updates', '/updates', { height: 1250 })
 await shoot('cloud', '/cloud')
 await shoot('templates', '/cloud', { before: async (p) => {
   await p.getByRole('tab', { name: 'Templates', exact: true }).click()

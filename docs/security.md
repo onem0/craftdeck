@@ -63,6 +63,18 @@ craftdeck controls game servers – whoever can use it can run console commands.
 - Credentials your plugins need (databases …) belong into environment files referenced by a task's `envFiles`
   (mode 600, sourced by `start.sh`), never into templates, settings or the key-value store.
 
+## Updates
+
+- craftdeck only updates its own program folder (`versions/<id>`, `current`); the network folder is never changed by
+  an update except for the database snapshot in `backups/updates/` that makes an automatic rollback possible.
+- Release packages must match the `SHA256SUMS` of their release; downloads only from the GitHub API host and GitHub's
+  asset hosts. `source` / `branch` builds run code from the checkout or branch the admin configured – only use code
+  you trust. Builds run as your user in their own systemd scope.
+- A new version is smoke-tested against copies of config and database before it becomes active; the restart helper
+  only restarts the panel's own systemd service and goes back automatically when the health check fails.
+- Bridge jars in static services are never swapped while they run and never without the admin's decision.
+  See [updates](updates.md).
+
 ## Processes
 
 - The panel runs as your user (systemd user service, `NoNewPrivileges`, 400 MB memory limit).

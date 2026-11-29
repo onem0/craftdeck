@@ -76,18 +76,31 @@ servers (Paper 26.x and Velocity 4.x need Java 25).
 ```sh
 # from a release (prebuilt panel, bridge and SDK jars)
 sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf craftdeck-0.2.0.tar.gz && cd craftdeck-0.2.0
+tar -xzf craftdeck-0.3.0.tar.gz && cd craftdeck-0.3.0
 scripts/install.sh                            # binds to 127.0.0.1; e.g. --bind "127.0.0.1,eth0,tailscale0"
 
-# from source
+# from source (builds a package first: Java 21+, pnpm or npm)
 git clone <this repository> craftdeck && cd craftdeck
-./build.sh                                    # SDK + bridge jars (plain javac, downloads verified build deps once)
 scripts/install.sh
 ```
 
-The installer copies the panel to `~/.craftdeck/app`, creates the systemd user service `craftdeck`, links the CLI
-to `~/.local/bin/craftdeck` and puts the bridge plugins into `~/.craftdeck/bridge/`. Then follow the
+craftdeck keeps the **program** and your **network** apart:
+
+| | Default | Contents |
+|---|---|---|
+| program (`--prefix`) | `~/.local/share/craftdeck` | `versions/<id>/` (panel, CLI, bridge and SDK jars), `current` → the active version |
+| network (`--home`, `CRAFTDECK_HOME`) | `~/.craftdeck` | `config.json`, database, secrets, templates, services, caches, backups |
+
+The installer creates the systemd user service `craftdeck` and the CLI `~/.local/bin/craftdeck`. Several networks
+on one machine: one install per network with its own `--home`, `--service`, `--cli` and `--port`. Then follow the
 **[quickstart](docs/quickstart.md)** to set up a proxy, a dynamic lobby and a static main server.
+
+**Updates** come through the panel: it checks a channel (GitHub releases, a local git checkout or a GitHub branch),
+shows a banner when a new version is available, and on *Update & restart* verifies, tests and switches to it and
+restarts only the panel – Minecraft services keep running, a failed health check goes back automatically.
+See [docs/updates.md](docs/updates.md).
+
+![Update banner](docs/screenshots/update-banner.png)
 
 ## Documentation
 
@@ -95,6 +108,7 @@ to `~/.local/bin/craftdeck` and puts the bridge plugins into `~/.craftdeck/bridg
   comparison with CloudNet, trust model
 - [Quickstart](docs/quickstart.md) – a network from scratch, or adopt existing servers
 - [Plugin SDK](docs/sdk.md) – settings API, actions, status, kv, events, connect guards
+- [Updates](docs/updates.md) – channels, what happens on an update, rollback, bridges, program vs. network folder
 - [CLI](docs/cli.md) · [HTTP API](docs/api.md) · [Security](docs/security.md) · [Development](docs/development.md)
 
 ## Configuration
@@ -109,6 +123,9 @@ to `~/.local/bin/craftdeck` and puts the bridge plugins into `~/.craftdeck/bridg
 | `servers[]` | registered servers and services: id, type, role, directory, tmux session, port, priority, autostart |
 | `cloud.nodes[]` / `cloud.groups[]` / `cloud.tasks[]` | the cloud: see [concepts](docs/concepts.md) |
 | `extraPriority[]` | other tmux sessions that should get less CPU (e.g. a heavy background job) |
+| `updates` | update channel and settings, see [docs/updates.md](docs/updates.md) |
+
+Paths inside the network folder are stored relative to it, so the folder can be moved as a whole.
 
 Module settings, key-value entries, rules, sessions and the audit log are in `~/.craftdeck/data/craftdeck.db`
 (SQLite), templates in `~/.craftdeck/templates/`, services in `~/.craftdeck/services/`.
