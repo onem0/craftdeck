@@ -91,43 +91,61 @@ export async function ingameRequest (actor: IngameActor, method: string, path: s
 // ---------------------------------------------------------------- exec: the CLI for everything else
 
 /**
- * Commands that are not available through /cloud exec, because they reveal or change secrets, change who may reach
- * the panel, replace the program, read/write files on the panel machine, or bypass this list (raw API access).
- * Checked on the first one or two words; the flags --actor and --password are refused everywhere.
+ * The same argument parser as the CLI (panel/cli/craftdeck.mjs): "--k=v", "--k v" (when v does not start with --)
+ * and "--k". The checks below must see exactly what the CLI will run – a value after a flag is no command word.
+ */
+export function parseCliArgs (argv: string[]): { flags: Record<string, string | true>; args: string[] } {
+  const flags: Record<string, string | true> = {}
+  const args: string[] = []
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!
+    if (a.startsWith('--')) {
+      const [k, v] = a.slice(2).split('=', 2)
+      if (v !== undefined) flags[k!] = v
+      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('--')) flags[k!] = argv[++i]!
+      else flags[k!] = true
+    } else args.push(a)
+  }
+  return { flags, args }
+}
+
+/** Aliases of the CLI, mapped to their command before the checks. */
+const CLI_ALIASES: Record<string, string> = { plugins: 'plugin', modules: 'module', updates: 'update', permissions: 'perms', '-h': 'help' }
+
+/** Commands of the CLI that /cloud exec may run (everything else is refused). */
+export const EXEC_ALLOW = ['help', 'status', 'server', 'priority', 'player', 'whitelist', 'plugin', 'world', 'cloud', 'module', 'network', 'events', 'send', 'rules', 'audit', 'jobs', 'job', 'version', 'update', 'perms', 'proxy', 'routes']
+
+/**
+ * Refused although the command is allowed, because they reveal or change secrets, read/write files on the panel
+ * machine, or replace the program (docs/commands.md). Commands that are not in EXEC_ALLOW at all: password, token,
+ * settings, panel-restart, api (raw API access would bypass this list), setup, file (server files can hold
+ * secrets, e.g. the RCON password in server.properties), kv (raw module storage).
  */
 export const EXEC_DENY: { words: string[]; why: string }[] = [
-  { words: ['password'], why: 'panel password' },
-  { words: ['token'], why: 'API token' },
-  { words: ['settings'], why: 'panel settings (bind addresses, allowlist, password)' },
-  { words: ['panel-restart'], why: 'restarts the panel that runs this command' },
-  { words: ['api'], why: 'raw API access would bypass this list' },
-  { words: ['setup'], why: 'first-run setup (EULA, interactive)' },
-  { words: ['update'], why: 'program updates – only "update status|check|bridges" are allowed' },
-  { words: ['file'], why: 'files of a server can hold secrets (server.properties: RCON password)' },
   { words: ['server', 'props'], why: 'server.properties holds the RCON password' },
   { words: ['server', 'set-prop'], why: 'server.properties holds the RCON password' },
   { words: ['server', 'register'], why: 'registers folders of the panel machine' },
   { words: ['server', 'unregister'], why: 'removes a server from the panel' },
   { words: ['server', 'remove'], why: 'archives a whole server' },
   { words: ['plugin', 'upload'], why: 'reads a file of the panel machine' },
-  { words: ['world', 'upload'], why: 'reads a file of the panel machine' },
   { words: ['perms', 'password'], why: 'database password' },
   { words: ['perms', 'storage'], why: 'database access (password file)' },
   { words: ['perms', 'container'], why: 'creates a database with a new password' },
-  { words: ['kv'], why: 'raw key-value access of modules' }
+  { words: ['cloud', 'template', 'put'], why: 'reads a file of the panel machine' },
+  { words: ['cloud', 'template', 'upload'], why: 'reads a file of the panel machine' },
+  { words: ['cloud', 'template', 'unzip'], why: 'reads a file of the panel machine' },
+  { words: ['cloud', 'template', 'world'], why: 'reads a file of the panel machine' },
+  { words: ['cloud', 'template', 'download'], why: 'writes a file on the panel machine' }
 ]
 const EXEC_UPDATE_OK = new Set(['status', 'check', 'bridges'])
-const EXEC_TEMPLATE_DENY = new Set(['put', 'upload', 'unzip', 'world', 'download'])
 
-export function execDenied (args: string[]): string | null {
-  for (const a of args) {
-    const k = a.startsWith('--') ? a.slice(2).split('=')[0] : null
-    if (k === 'actor' || k === 'password') return `--${k} is not allowed`
-  }
-  const words = args.filter(a => !a.startsWith('--'))
-  const [w0, w1, w2] = words
-  if (w0 === 'update' && EXEC_UPDATE_OK.has(w1 || 'status')) return null
-  if (w0 === 'cloud' && w1 === 'template' && EXEC_TEMPLATE_DENY.has(w2 || '')) return 'reads or writes files of the panel machine'
+export function execDenied (argv: string[]): string | null {
+  const { flags, args } = parseCliArgs(argv)
+  for (const k of Object.keys(flags)) if (k === 'actor' || k === 'password') return `--${k} is not allowed`
+  if (!args.length) return 'a command is needed'
+  const words = [CLI_ALIASES[args[0]!] || args[0]!, ...args.slice(1)]
+  if (!EXEC_ALLOW.includes(words[0]!)) return `"${words[0]}" is not available in game (see docs/commands.md)`
+  if (words[0] === 'update' && !EXEC_UPDATE_OK.has(words[1] || 'status')) return 'program updates – only "update status|check|bridges" are allowed'
   for (const d of EXEC_DENY) {
     if (d.words.every((w, i) => words[i] === w)) return d.why
   }
