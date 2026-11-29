@@ -86,10 +86,24 @@ def perm(user, node, value=True):
 
 
 # ---------------------------------------------------------------- players and permissions
+def join(name, tries=4):
+    for _ in range(tries):
+        c = Client(name, port=PORT)
+        if c.wait(lambda k, d: k == "joined", 60):
+            return c
+        c.close()
+        time.sleep(10)
+    return None
+
+
+# a lobby must be running and registered at the proxy (the bridge syncs every 10 s)
+check("a lobby service is running", wait(lambda: any(x["state"] == "running" and x["type"] == "paper" for x in A("GET", "/cloud/network")["services"]), 180, 3))
+time.sleep(12)
 clients = {}
 for n in ("Admin1", "Helper1", "Pleb1"):
-    clients[n] = Client(n, port=PORT)
-    check(f"{n} joined", clients[n].wait(lambda k, d: k == "joined", 30))
+    clients[n] = join(n)
+    if not check(f"{n} joined", clients[n]):
+        sys.exit(1)
     time.sleep(4)  # Velocity's login rate limit
 adm, hlp, pleb = clients["Admin1"], clients["Helper1"], clients["Pleb1"]
 wait(lambda: all(where(n) for n in clients), 30)
@@ -183,10 +197,11 @@ line = run(adm, "cloud start Lobby", r"lobby-\d+ is online", 240)
 lob3 = re.search(r"(lobby-\d+) is online", line or "")
 lob3 = lob3.group(1) if lob3 else None
 check("start (count 1 by default)", lob3 and lob3 != lob2, line)
-line = run(adm, f"cloud restart {lob3}", rf"{lob3} was replaced by lobby-\d+", 240)
-lob4 = re.search(r"replaced by (lobby-\d+)", line or "")
+pid3 = services()[lob3]["pid"]
+line = run(adm, f"cloud restart {lob3}", rf"{lob3} was replaced by (a fresh )?lobby-\d+", 240)
+lob4 = re.search(r"replaced by (?:a fresh )?(lobby-\d+)", line or "")
 lob4 = lob4.group(1) if lob4 else None
-check("restart: an empty dynamic service is replaced by a fresh one (no confirmation)", lob4 and lob3 not in services() and services().get(lob4, {}).get("state") == "running", line)
+check("restart: an empty dynamic service is replaced by a fresh one (no confirmation)", lob4 and services().get(lob4, {}).get("state") == "running" and services()[lob4]["pid"] != pid3, (line, pid3))
 run(adm, "cloud task Lobby set min 2", r"Task Lobby changed")
 line = run(adm, f"cloud stop {lob4} --no-restart", rf"{lob4} stopped", 120)
 time.sleep(25)  # the manager would start a replacement within this time

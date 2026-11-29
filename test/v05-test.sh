@@ -15,6 +15,7 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL $*"; }
 check() { local n="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$n"; else bad "$n"; fi; }
 cd5() { CRAFTDECK_HOME="$HOME_T" CRAFTDECK_URL="http://127.0.0.1:$PANEL" node "$PREFIX/current/panel/cli/craftdeck.mjs" "$@"; }
 jq1() { python3 -I -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
+export HOME_T PREFIX PANEL
 
 step_release() {
   rm -rf "$BASE/rel" && mkdir -p "$BASE"

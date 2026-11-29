@@ -666,7 +666,8 @@ final class CloudCommand implements CloudTree.Data {
                 follow(src, str(r.map().get("id")), j -> {
                     Map<String, Object> res = j.get("result") instanceof Map<?, ?> x ? castMap(x) : Map.of();
                     String nid = id(str(res.get("replacedBy")));
-                    if (!nid.isEmpty()) say(src, "<green>" + esc(sid) + " was replaced by " + esc(nid) + "</green>" + (src instanceof Player ? " " + runBtn("join", cmd("connect " + nid), "go to " + nid) : ""));
+                    String by = nid.equalsIgnoreCase(sid) ? "a fresh " + nid + " from the templates" : nid;
+                    if (!nid.isEmpty()) say(src, "<green>" + esc(sid) + " was replaced by " + esc(by) + "</green>" + (src instanceof Player ? " " + runBtn("join", cmd("connect " + nid), "go to " + nid) : ""));
                     else say(src, "<green>" + esc(sid) + " was restarted</green>");
                 }, e -> err(src, sid + ": " + e));
             });
