@@ -63,6 +63,15 @@ craftdeck controls game servers – whoever can use it can run console commands.
 - Credentials your plugins need (databases …) belong into environment files referenced by a task's `envFiles`
   (mode 600, sourced by `start.sh`), never into templates, settings or the key-value store.
 
+## Permissions
+
+- The LuckPerms database password lives only in the password file (`secrets/…`, mode 600); services get it by
+  sourcing that file from `.craftdeck/env` (mode 600) – it is never written into `config.json`, templates or plugin
+  configs. The optional database container listens on `127.0.0.1` only.
+- Permission changes from the panel/CLI/API go through the LuckPerms API on the proxy (audited as
+  `permissions.change`); craftdeck never writes into the LuckPerms tables itself.
+- LuckPerms jars come from Modrinth with sha512 verification.
+
 ## Updates
 
 - craftdeck only updates its own program folder (`versions/<id>`, `current`); the network folder is never changed by

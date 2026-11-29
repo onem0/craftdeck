@@ -1,126 +1,100 @@
-# Quickstart: a small network
+# Quickstart
 
-This sets up a network with a Velocity proxy, a dynamic lobby (one or more services from a template) and a static
-main server. It works on any Linux machine with systemd (x86_64 or ARM64). Read the [concepts](concepts.md) first if
-the terms are new.
+A fresh installation is a working network: a **proxy** starts by itself, and after you accept the Minecraft EULA a
+**lobby** starts behind it. It works on any Linux machine with systemd (x86_64 or ARM64). The terms are explained in
+the [concepts](concepts.md).
 
 ```
-players ─► proxy (Velocity, static, :25565) ─┬─► lobby-1, lobby-2 … (dynamic, from template lobby/default)
-                                              └─► main (static, your world)
+players ─► proxy (Velocity, static task "Proxy", :25565) ──► lobby-1, lobby-2 … (dynamic task "Lobby", fallback)
+                                                        └──► your other servers (optional, step 5)
 ```
 
 ## 1. Requirements
 
 - Node.js ≥ 22.13 (24 recommended), `tmux`, `curl`, `python3`
 - Java 25 for Paper 26.x / Velocity 4.x (`java -version`)
-- Optional: `pnpm` when you build from source
+- Optional: Docker (a database container for [permissions](permissions.md)), `pnpm` when you build from source
 
-## 2. Install craftdeck
+## 2. Install
 
 From a release (prebuilt):
 
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing          # next to the downloaded files
-tar -xzf craftdeck-0.3.0.tar.gz && cd craftdeck-0.3.0
+tar -xzf craftdeck-0.4.0.tar.gz && cd craftdeck-0.4.0
 scripts/install.sh --home ~/network --bind "127.0.0.1"   # add a LAN interface (e.g. eth0) or tailscale0 if you need it
 ```
 
 From source: `git clone … && cd craftdeck && scripts/install.sh --home ~/network`.
 
 `--home` is the network folder (`CRAFTDECK_HOME`: config, database, templates, services …; default `~/.craftdeck`);
-the program goes to `~/.local/share/craftdeck` (`versions/` + `current`, see [updates](updates.md)). The installer
-creates the systemd user service `craftdeck` and the CLI `~/.local/bin/craftdeck`. Open `http://127.0.0.1:8420` (or the address you bound). To start it at boot
-without a login: `sudo loginctl enable-linger $USER`. The settings page lists the detected network interfaces
-(loopback, private LAN, Tailscale) – the panel is for your LAN/VPN only, never bind it to a public address.
+the program goes to `~/.local/share/craftdeck` (see [updates](updates.md)). The installer creates the systemd user
+service `craftdeck` and the CLI `~/.local/bin/craftdeck`. To start it at boot without a login:
+`sudo loginctl enable-linger $USER`. The panel is for your LAN/VPN only – never bind it to a public address.
 
-## 3. The proxy
+## 3. Open the panel – the proxy is already starting
 
-The proxy is a static task with its own folder. Download Velocity with a checksum check:
+Open `http://127.0.0.1:8420` (or the address you bound). On the first start of an empty network craftdeck creates
+the **default proxy** by itself:
 
-```sh
-mkdir -p ~/network/services/static/proxy/plugins && cd ~/network/services/static/proxy   # static services may live inside the network folder
-J=$(curl -fsSL https://fill.papermc.io/v3/projects/velocity/versions/4.3.1/builds/latest)
-URL=$(echo "$J" | python3 -c 'import json,sys; print(json.load(sys.stdin)["downloads"]["server:default"]["url"])')
-SHA=$(echo "$J" | python3 -c 'import json,sys; print(json.load(sys.stdin)["downloads"]["server:default"]["checksums"]["sha256"])')
-curl -fsSL -o velocity.jar "$URL" && echo "$SHA  velocity.jar" | sha256sum -c
-cp ~/.local/share/craftdeck/current/dist/craftdeck-bridge-velocity-*.jar plugins/
-printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"\nexec java -Xms256M -Xmx512M -jar velocity.jar\n' > start.sh && chmod +x start.sh
-```
+- Velocity, newest stable version (PaperMC Fill API, sha256 verified), in `services/static/proxy`
+- port **25565** – or the next free port if 25565 is taken (the panel shows which one)
+- online mode, modern forwarding with a generated secret in `secrets/forwarding.secret` (mode 600), the craftdeck bridge
+- a **static** task `Proxy` (group `proxy`, 1 service, autostart): its `velocity.toml`, secret and plugin data stay
+  where they are across restarts and updates.
 
-Start it once in tmux to create `velocity.toml` and `forwarding.secret`, then stop it and set:
+## 4. Finish the setup: EULA, port, lobby → connect
 
-```toml
-bind = "0.0.0.0:25565"
-online-mode = true
-player-info-forwarding-mode = "modern"
+The dashboard shows **Finish the setup**. The dialog asks for
 
-[servers]
-main = "127.0.0.1:25567"     # static services by their service id; dynamic services are added by the bridge
-try = []                     # the bridge picks the server on join (fallback groups)
-```
+- the **Minecraft EULA** (https://aka.ms/MinecraftEULA) – craftdeck never accepts it for you,
+- the proxy port (change it here if you need another one),
+- the memory of a lobby service,
 
-`chmod 600 forwarding.secret`. Register it and make it a static task:
+and then creates the **lobby**: group `lobby` (fallback – players land there), template `lobby/default` and a dynamic
+task `Lobby` (Paper, newest stable version, min. 1 service, more when it gets full). It shows the address players
+connect to, e.g. `192.168.1.20:25565`.
+
+The same from the command line:
 
 ```sh
-craftdeck server register --id proxy --type velocity --role proxy --dir ~/network/services/static/proxy --tmux proxy --port 25565
-craftdeck cloud group create proxy
-craftdeck cloud task create Proxy type=velocity version=4.3.1 memory=512M 'groups=["proxy"]' static=true staticServiceId=proxy
+craftdeck setup                        # asks for the EULA, port and memory
+craftdeck setup --eula --proxy-port 25565 --lobby-memory 1G
 ```
 
-## 4. The main server
+Join with Minecraft: you land on `lobby-1`. `/hub` brings you back from anywhere. Fill the lobby with your own
+plugins and world in the template (panel → Cloud → Templates: file browser, ZIP/world upload, Modrinth); new lobby
+services are built from it.
 
-Either adopt an existing Paper server in place (nothing is moved or copied):
+**Networks without a proxy** (installed before 0.4, or the proxy was removed): the panel shows **No proxy configured**
+with a button that opens the same dialog. Nothing is created without you.
+
+## 5. Optional: your main server, permissions, proxy texts
+
+**Adopt an existing Paper server** in place (nothing is moved or copied) or create one with the wizard
+(panel → Servers → New):
 
 ```sh
 craftdeck server register --id main --type paper --role main --dir ~/minecraft --tmux main --port 25567
-```
-
-…or create one with the wizard (panel → Servers → New, or `craftdeck server create --id main … --eula`). Behind
-the proxy it needs `online-mode=false`, `server-ip=127.0.0.1` and Velocity forwarding enabled in
-`config/paper-global.yml` (`proxies.velocity.enabled: true`, `online-mode: true`, secret from the environment
-`PAPER_VELOCITY_SECRET`); the wizard does all of that. Copy `~/.local/share/craftdeck/current/dist/CraftdeckBridge-*.jar` into its
-`plugins/`, then:
-
-```sh
 craftdeck cloud group create main
 craftdeck cloud task create Main type=paper version=26.3 memory=4G 'groups=["main"]' static=true staticServiceId=main \
   'restart={"mode":"on-crash","maxRestarts":3,"windowMinutes":10}' --eula
 ```
 
-## 5. A dynamic lobby
+Behind the proxy it needs `online-mode=false`, `server-ip=127.0.0.1` and Velocity forwarding in
+`config/paper-global.yml` (`proxies.velocity.enabled: true`, the secret from `PAPER_VELOCITY_SECRET`); the wizard
+does that. Add it to the `[servers]` of the proxy's `velocity.toml` under its id, copy
+`~/.local/share/craftdeck/current/dist/CraftdeckBridge-*.jar` into its `plugins/`, and add
+`[ -f .craftdeck/env ] && { set -a; . ./.craftdeck/env; set +a; }` to its `start.sh` (network settings such as
+permissions).
 
-Create the group (as fallback) and a template. A template can start empty and be filled in the panel (Cloud →
-Templates: file browser, ZIP/world upload, Modrinth), or be copied from a server you prepared:
+- **The same permissions everywhere:** panel → Permissions → switch on, database (or *Create a PostgreSQL
+  container*) – see [permissions](permissions.md).
+- **Server list, tab list, maintenance:** panel → Proxy – see [proxy](proxy.md).
 
-```sh
-craftdeck cloud group create lobby fallback=true
-craftdeck cloud template create lobby/default                       # empty
-# or: craftdeck cloud template create lobby/default --from-server mylobby
-craftdeck cloud template world lobby/default ./lobby-world.zip      # optional: a world (level.dat/version checked)
-craftdeck cloud template modrinth lobby/default <project>           # optional: plugins (sha512 verified)
-
-craftdeck cloud task create Lobby type=paper version=26.3 memory=1G 'groups=["lobby"]' 'templates=["lobby/default"]' \
-  minServices=1 maxServices=3 'autoscale={"enabled":true,"playersPerService":20,"scaleUpAt":0.8}' --eula
-```
-
-The bridge plugin is added to every dynamic service automatically.
-
-## 6. Start
-
-```sh
-craftdeck server start main
-craftdeck server start proxy        # with the proxy running, the cloud keeps minServices lobbies up
-craftdeck cloud status
-craftdeck network                   # services, groups, players as plugins see them
-```
-
-Join `your-host:25565`: you land on `lobby-1`. `/hub` brings you back from anywhere; kicks from `main` (restart,
-crash) move players to a lobby. Fill the lobby with your own plugins – settings of plugins that use the
-[SDK](sdk.md) show up under **Modules** in the panel.
-
-## 7. Next steps
+## 6. Next steps
 
 - Restart policies and autoscaling: [concepts](concepts.md#restart-policies)
 - Schedule things (broadcasts, restarts, module actions): panel → Automation or `craftdeck rules add …`
-- CPU cores / weights per service: panel → server → JVM & CPU, or `priority=` on a task
-- Security model: [security](security.md)
+- Your own plugins with panel settings: [SDK](sdk.md)
+- Updates of craftdeck: [updates](updates.md)

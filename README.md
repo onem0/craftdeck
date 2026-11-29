@@ -31,7 +31,9 @@ reload.
 | console, logs, files, plugins (Modrinth), worlds, automation, audit log | permissions integration, MOTD / tab list |
 | REST API, event stream, key-value store, channels | anything that uses the network state |
 | bridge for Velocity + Paper (registration, fallback, `/hub`, player tracking) | |
-| SDK: settings schemas, actions, status, kv, events, connect guards | |
+| proxy: maintenance with bypass, server list variants, tab list, placeholders | |
+| permissions: LuckPerms on every service, same storage, panel/CLI/API | |
+| SDK: settings schemas, actions, status, kv, events, placeholders, connect guards | |
 
 ## Features
 
@@ -92,8 +94,11 @@ craftdeck keeps the **program** and your **network** apart:
 | network (`--home`, `CRAFTDECK_HOME`) | `~/.craftdeck` | `config.json`, database, secrets, templates, services, caches, backups |
 
 The installer creates the systemd user service `craftdeck` and the CLI `~/.local/bin/craftdeck`. Several networks
-on one machine: one install per network with its own `--home`, `--service`, `--cli` and `--port`. Then follow the
-**[quickstart](docs/quickstart.md)** to set up a proxy, a dynamic lobby and a static main server.
+on one machine: one install per network with its own `--home`, `--service`, `--cli` and `--port`.
+
+**After the installation:** open the panel (`http://127.0.0.1:8420`) – the default **proxy** (Velocity, port 25565
+or the next free one) is already starting. Accept the **Minecraft EULA** in the setup dialog (or `craftdeck setup`),
+which creates the **lobby**, and connect to the address it shows. Details: **[quickstart](docs/quickstart.md)**.
 
 **Updates** come through the panel: it checks a channel (GitHub releases, a local git checkout or a GitHub branch),
 shows a banner when a new version is available, and on *Update & restart* verifies, tests and switches to it and
@@ -108,6 +113,8 @@ See [docs/updates.md](docs/updates.md).
   comparison with CloudNet, trust model
 - [Quickstart](docs/quickstart.md) – a network from scratch, or adopt existing servers
 - [Plugin SDK](docs/sdk.md) – settings API, actions, status, kv, events, connect guards
+- [Permissions](docs/permissions.md) – LuckPerms on every service, storage, groups/players/nodes, check across services
+- [Proxy](docs/proxy.md) – server list variants, tab list, maintenance, placeholders
 - [Updates](docs/updates.md) – channels, what happens on an update, rollback, bridges, program vs. network folder
 - [CLI](docs/cli.md) · [HTTP API](docs/api.md) · [Security](docs/security.md) · [Development](docs/development.md)
 
