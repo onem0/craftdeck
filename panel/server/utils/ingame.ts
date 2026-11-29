@@ -112,42 +112,51 @@ export function parseCliArgs (argv: string[]): { flags: Record<string, string | 
 /** Aliases of the CLI, mapped to their command before the checks. */
 const CLI_ALIASES: Record<string, string> = { plugins: 'plugin', modules: 'module', updates: 'update', permissions: 'perms', '-h': 'help' }
 
-/** Commands of the CLI that /cloud exec may run (everything else is refused). */
-export const EXEC_ALLOW = ['help', 'status', 'server', 'priority', 'player', 'whitelist', 'plugin', 'world', 'cloud', 'module', 'network', 'events', 'send', 'rules', 'audit', 'jobs', 'job', 'version', 'update', 'perms', 'proxy', 'routes']
-
 /**
- * Refused although the command is allowed, because they reveal or change secrets, read/write files on the panel
- * machine, or replace the program (docs/commands.md). Commands that are not in EXEC_ALLOW at all: password, token,
- * settings, panel-restart, api (raw API access would bypass this list), setup, file (server files can hold
- * secrets, e.g. the RCON password in server.properties), kv (raw module storage).
+ * What /cloud exec may run: per CLI command its allowed sub commands ('*' = all). Not here, on purpose
+ * (docs/commands.md): password, token, settings, panel-restart, api (raw access would bypass this list), setup,
+ * file (server files hold secrets, e.g. the RCON password), kv; server props|set-prop (RCON password), jvm (JVM flags
+ * run code on the machine), create|register|unregister|remove; plugin install|upload and cloud template modrinth
+ * (new plugin code); cloud node (folders, addresses); cloud template put|upload|unzip|world|download (files of the
+ * panel machine); perms password|storage|container (database credentials); update apply|rollback|channel|set|… .
  */
-export const EXEC_DENY: { words: string[]; why: string }[] = [
-  { words: ['server', 'props'], why: 'server.properties holds the RCON password' },
-  { words: ['server', 'set-prop'], why: 'server.properties holds the RCON password' },
-  { words: ['server', 'register'], why: 'registers folders of the panel machine' },
-  { words: ['server', 'unregister'], why: 'removes a server from the panel' },
-  { words: ['server', 'remove'], why: 'archives a whole server' },
-  { words: ['plugin', 'upload'], why: 'reads a file of the panel machine' },
-  { words: ['perms', 'password'], why: 'database password' },
-  { words: ['perms', 'storage'], why: 'database access (password file)' },
-  { words: ['perms', 'container'], why: 'creates a database with a new password' },
-  { words: ['cloud', 'template', 'put'], why: 'reads a file of the panel machine' },
-  { words: ['cloud', 'template', 'upload'], why: 'reads a file of the panel machine' },
-  { words: ['cloud', 'template', 'unzip'], why: 'reads a file of the panel machine' },
-  { words: ['cloud', 'template', 'world'], why: 'reads a file of the panel machine' },
-  { words: ['cloud', 'template', 'download'], why: 'writes a file on the panel machine' }
-]
-const EXEC_UPDATE_OK = new Set(['status', 'check', 'bridges'])
+export const EXEC_ALLOW: Record<string, '*' | string[]> = {
+  help: '*', status: '*', version: '*', routes: '*', network: '*', events: '*', audit: '*', jobs: '*', job: '*', send: '*',
+  whitelist: '*', player: '*', rules: '*', proxy: '*', module: '*',
+  priority: ['apply'],
+  server: ['list', 'info', 'start', 'stop', 'restart', 'cmd', 'console', 'logs', 'update-check', 'update', 'autostart', 'priority'],
+  plugin: ['list', 'search', 'enable', 'disable', 'remove', 'updates', 'update'],
+  world: ['info', 'gamerules', 'gamerule', 'border', 'time', 'weather', 'new', 'switch', 'archive'],
+  cloud: ['status', 'maintenance', 'group', 'task', 'service', 'template'],
+  update: ['status', 'check', 'bridges'],
+  perms: ['status', 'enable', 'disable', 'luckperms', 'groups', 'group', 'users', 'user', 'who', 'check', 'tracks', 'track']
+}
+const CLOUD_SUBS: Record<string, string[]> = {
+  group: ['list', 'create', 'set', 'delete'],
+  task: ['list', 'show', 'create', 'set', 'delete', 'launch', 'stop-all'],
+  service: ['list', 'start', 'stop', 'restart', 'delete', 'copy'],
+  template: ['list', 'create', 'delete', 'ls', 'cat', 'rm', 'mkdir']
+}
+/** Task/group fields that decide what runs on the machine (JVM flags, environment, folders) – panel/CLI only. */
+const HOST_KEYS = new Set(['jvmFlags', 'env', 'envFiles', 'staticDir', 'staticServiceId', 'dir', 'servicesDir'])
 
 export function execDenied (argv: string[]): string | null {
   const { flags, args } = parseCliArgs(argv)
   for (const k of Object.keys(flags)) if (k === 'actor' || k === 'password') return `--${k} is not allowed`
   if (!args.length) return 'a command is needed'
-  const words = [CLI_ALIASES[args[0]!] || args[0]!, ...args.slice(1)]
-  if (!EXEC_ALLOW.includes(words[0]!)) return `"${words[0]}" is not available in game (see docs/commands.md)`
-  if (words[0] === 'update' && !EXEC_UPDATE_OK.has(words[1] || 'status')) return 'program updates – only "update status|check|bridges" are allowed'
-  for (const d of EXEC_DENY) {
-    if (d.words.every((w, i) => words[i] === w)) return d.why
+  const [cmd, sub, sub2] = [CLI_ALIASES[args[0]!] || args[0]!, args[1], args[2]]
+  const allowed = EXEC_ALLOW[cmd]
+  if (!allowed) return `"${cmd}" is not available in game (docs/commands.md)`
+  if (allowed !== '*' && !(sub === undefined ? ['status', 'list', 'help'].some(x => allowed.includes(x)) : allowed.includes(sub))) {
+    return `"${cmd} ${sub ?? ''}" is not available in game (docs/commands.md)`.replace(' "', '"')
+  }
+  if (cmd === 'cloud' && sub && CLOUD_SUBS[sub]) {
+    const ok = CLOUD_SUBS[sub]!
+    if (sub2 !== undefined && !ok.includes(sub2)) return `"cloud ${sub} ${sub2}" is not available in game (docs/commands.md)`
+    for (const a of args.slice(3)) {
+      const k = a.includes('=') ? a.slice(0, a.indexOf('=')) : null
+      if (k && HOST_KEYS.has(k)) return `${k} decides what runs on the machine – change it in the panel or the CLI`
+    }
   }
   return null
 }
