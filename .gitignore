@@ -1,0 +1,13 @@
+node_modules/
+.output/
+.nuxt/
+.data/
+.cache/
+panel/.prebuilt
+dist/
+sdk/dist/
+release/
+__pycache__/
+*.pyc
+*.log
+.env
