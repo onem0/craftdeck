@@ -78,10 +78,15 @@ public final class VelocityBridge implements Platform {
     private Module module;
     private volatile Settings settings = new Settings(Map.of());
     private ProxyFeatures features;
+    private CloudCommand cloudCommand;
     private boolean luckperms;
 
     Settings settings() {
         return settings;
+    }
+
+    org.slf4j.Logger log() {
+        return log;
     }
 
     @Inject
@@ -111,6 +116,14 @@ public final class VelocityBridge implements Platform {
                 .minimessage("messages.hub-none", "<red>No fallback service is reachable right now.</red>", "No fallback service")
                 .minimessage("messages.already", "<gray>You are already there.</gray>", "Already on a fallback service")
                 .minimessage("messages.unreachable", "<red>That service is not reachable right now.</red>", "Target not reachable")
+                .section("command", "Admin command (/cloud)")
+                .description("In-game administration of the cloud, from every server of the network and from the proxy console. Permissions: craftdeck.command.cloud and craftdeck.command.cloud.<sub command>.")
+                .string("command.name", "cloud", "Command name")
+                .list("command.aliases", FieldType.STRING, List.of("craftdeck", "cd"), "Aliases (names another plugin owns are skipped)")
+                .minimessage("command.prefix", "<dark_gray>[</dark_gray><gradient:#7bd3ff:#b18cff>cloud</gradient><dark_gray>]</dark_gray> ", "Prefix of its messages")
+                .integer("command.confirm-seconds", 30, "Seconds to /cloud confirm a stop/restart with players on the service").min(5)
+                .bool("command.notify", true, "Live messages about services (starting, online, stopped, crashed) for players with craftdeck.command.cloud.notify")
+                .integer("command.exec-timeout-seconds", 60, "Time limit of /cloud exec").min(5).max(300)
                 .section("maintenance", "Maintenance")
                 .description("Switched on in the panel for the whole network, a group or a task. Players with the bypass permission or on the bypass list may still join.")
                 .string("maintenance.bypass-permission", ProxyFeatures.BYPASS_DEFAULT, "Bypass permission")
@@ -141,6 +154,7 @@ public final class VelocityBridge implements Platform {
                     settings = s;
                     registerHubCommands();
                     if (features != null) features.apply();
+                    if (cloudCommand != null) cloudCommand.register();
                 });
         settings = module.settings();
         features = new ProxyFeatures(this, proxy);
@@ -161,6 +175,8 @@ public final class VelocityBridge implements Platform {
             return Module.Status.of("players", proxy.getPlayerCount(), "registered services", registered.size())
                     .table("Servers", List.of("server", "group", "kind", "players"), rows);
         });
+        cloudCommand = new CloudCommand(this, proxy, runtime, dataDir);
+        cloudCommand.register();
         c.on("network", ev -> syncServers());
         syncServers();
         registerHubCommands();
@@ -395,7 +411,7 @@ public final class VelocityBridge implements Platform {
     @Override
     public CompletableFuture<Boolean> sendPlayerLocal(UUID player, String target) {
         Player p = proxy.getPlayer(player).orElse(null);
-        return p == null ? CompletableFuture.completedFuture(false) : connect(p, target);
+        return p == null ? null : connect(p, target); // null: not on this proxy – the SDK asks the node (other proxies)
     }
 
     @Override

@@ -35,6 +35,14 @@ milliseconds) and optionally **per group**: players on a service of group `lobby
   count).
 - **Group/task maintenance** (`craftdeck cloud group set lobby maintenance=true`): the services of that group/task are
   closed for everybody without bypass; the bridge does not send anyone there.
+- **In the game:** `/cloud maintenance on|off [group:NAME|task:NAME]` and `/cloud maintenance bypass add|remove|list`
+  – see [commands.md](commands.md).
+
+## Admin command (/cloud)
+
+The bridge also brings the in-game admin command – everything the panel and the CLI do with the cloud, from every
+server and the proxy console: [commands.md](commands.md). Settings (section **Admin command**): `command.name`,
+`command.aliases`, `command.prefix`, `command.confirm-seconds`, `command.notify`, `command.exec-timeout-seconds`.
 
 ## Placeholders
 

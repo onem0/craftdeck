@@ -124,7 +124,8 @@ kv.set("record", 42);
 kv.watch("record", (k, v) -> …);                    // changes from the panel or other services
 
 cd.on("player.join", e -> getLogger().info(e.string("name") + " joined"));
-cd.on("service.disconnected", e -> …);          // also service.connected, player.switch/quit, plugin.<type>
+cd.on("service.disconnected", e -> …);          // also service.connected, service.starting/online/stopped/crashed,
+                                                 // player.switch/quit, plugin.<type>
 cd.subscribe("greeter:sync", e -> …);
 cd.publish("greeter:sync", Map.of("hello", "world"));
 ```

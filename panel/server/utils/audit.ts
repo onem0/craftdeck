@@ -1,14 +1,14 @@
 // Audit log: every changing action (UI, CLI, API, scheduler) is recorded with who/what/when.
 import type { H3Event } from 'h3'
 
-export interface Actor { source: 'ui' | 'cli' | 'api' | 'scheduler' | 'system'; actor: string; ip?: string }
+export interface Actor { source: 'ui' | 'cli' | 'api' | 'scheduler' | 'system' | 'ingame'; actor: string; ip?: string }
 
 export function actorOf (event: H3Event): Actor {
   const ctx = event.context.craftdeck as { source?: Actor['source']; ip?: string } | undefined
   const ip = ctx?.ip || ''
   const source = ctx?.source || 'ui'
-  const named = getHeader(event, 'x-craftdeck-actor')?.replace(/[^\w@.\- ]/g, '').slice(0, 40)
-  if (source === 'cli' || source === 'api') return { source, actor: named || source, ip }
+  const named = getHeader(event, 'x-craftdeck-actor')?.replace(/[^\w@.:\- ]/g, '').slice(0, 40)
+  if (source === 'cli' || source === 'api' || source === 'ingame') return { source, actor: named || source, ip }
   return { source, actor: `ui@${ip || '?'}`, ip }
 }
 

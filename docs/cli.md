@@ -96,6 +96,8 @@ craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1
 Global: --json (machine readable), --actor NAME (shown in the audit log), CRAFTDECK_URL, CRAFTDECK_TOKEN, CRAFTDECK_HOME
 ```
 
+In the game, `/cloud exec <arguments>` runs this CLI for admins (with an allowlist) – see [commands.md](commands.md).
+
 ## Examples
 
 ```sh

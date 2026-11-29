@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] – 2026-11-29
+
+### Added
+- **In-game admin command `/cloud`** (aliases `/craftdeck`, `/cd`; names configurable, names of other plugins are
+  skipped) in the Velocity bridge – on every server of the network and in the proxy console: `list`/`services`,
+  `service`, `tasks`, `task` (set min/max, enable/disable), `groups`, `start <task> [count]` (reported when online,
+  click to join), `stop`/`restart` (confirmation with `/cloud confirm` when players are on the service, the usual
+  stop warning, `--no-restart`, `--warn`), `send` (player, `all`, `here`, `service:`, `group:` with load balancing),
+  `connect`, `find`, `players`, `cmd` (console command with output), `copy` (into a template), `maintenance`
+  (network/group/task, bypass list), `notify` (live messages about services, per player), `exec` (the CLI, without a
+  shell, with an allowlist). Permission `craftdeck.command.cloud` plus one per sub command; tab completion from live
+  data; MiniMessage output with hover details and click actions (dangerous ones only as suggestions).
+  See docs/commands.md.
+- `POST /api/v1/sdk/admin`: admin actions of a proxy service, only with an actor, only listed routes and fields;
+  audit log entries with source `ingame` and actor `player:<name>`/`console`.
+- Network events `service.starting`, `service.online`, `service.stopped`, `service.crashed` (SDK `on(...)`,
+  `GET /api/v1/events`).
+- `GET /api/v1/cloud/services` also returns RAM, uptime, max players and TPS of each service.
+
+### Fixed
+- The database password file of the permissions must be inside `secrets/` and is never written through a symlink
+  (an absolute path set through the API could write elsewhere – needed the admin API token).
+- The setup right after the first start waits for the default proxy that is still starting, instead of failing.
+- `sendPlayer` of the SDK on a proxy hands players of another proxy to the node instead of returning `false`.
+
 ## [0.4.0] – 2026-11-29
 
 ### Added

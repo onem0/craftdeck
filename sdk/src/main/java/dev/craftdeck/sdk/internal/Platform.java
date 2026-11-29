@@ -16,7 +16,7 @@ public interface Platform {
     void runMain(Runnable task);
 
     /**
-     * Sends a player to a target if this server can do it itself (Velocity: always; Paper: player is online here,
+     * Sends a player to a target if this server can do it itself (Velocity: the player is on this proxy; Paper: player is online here,
      * via the proxy channel). Returns null if not possible locally (the node forwards it to the proxy then).
      */
     CompletableFuture<Boolean> sendPlayerLocal(UUID player, String target);
