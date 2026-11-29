@@ -5,6 +5,8 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 **Authentication**
 - Scripts and the CLI: `Authorization: Bearer <token>` with the token from `~/.craftdeck/api-token` (mode 600).
   Optional headers: `x-craftdeck-client: cli`, `x-craftdeck-actor: <name>` (shown in the audit log).
+  In-game actions (`/cloud`) reach the API through `POST /api/v1/sdk/admin` of the proxy and are recorded with source
+  `ingame` and actor `player:<name>` or `console` ([commands.md](commands.md)).
 - Browsers: same-origin requests with the `x-craftdeck-csrf` header (value of the `craftdeck_csrf` cookie) and, if a
   password is enabled, the session cookie from `POST /api/v1/auth/login`.
 - Services (bridge plugins): their own service token from `.craftdeck/service.json`; accepted only on `/api/v1/sdk/*`
@@ -137,6 +139,7 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `POST` | `/api/v1/sdk/subscribe` | SDK: listen to a channel (body: channel) |
 | `POST` | `/api/v1/sdk/send` | SDK: send a player to group:NAME or service:NAME (body: uuid, target) |
 | `POST` | `/api/v1/sdk/setting` | SDK: change one module setting from the game (body: module, scope, key, value) |
+| `POST` | `/api/v1/sdk/admin` | SDK (proxy services only): an in-game admin action of /cloud (body: actor {kind: player\|console, name}, op request {method, path, query, body} \| exec {args[]} \| audit {action, target, ok, message}, command) – recorded in the audit log; see [commands.md](commands.md) |
 | `POST` | `/api/v1/sdk/bye` | SDK: the service shuts down |
 | `GET` | `/api/v1/modules` | Modules reported by connected services (settings, actions, status) |
 | `GET` | `/api/v1/modules/:id` | A module: descriptor (schema, actions), stored values per scope, status per service |

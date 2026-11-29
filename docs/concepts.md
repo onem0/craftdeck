@@ -131,6 +131,11 @@ and swaps them without surprises (see [updates](updates.md#bridges)).
 - A service may read the network state and its merged settings, write key-value entries and in-game settings only in
   its own scopes, report status for the modules it provides, and send players. Player lists are only accepted from
   proxies.
+- **Proxies administer in the game.** Only a proxy service may send admin actions of `/cloud` (`/api/v1/sdk/admin`):
+  always with the player (or the console) as actor, only a fixed list of routes and fields, the CLI only with an
+  allowlist; the proxy checks the player's permission first (LuckPerms). A plugin on the proxy therefore has admin
+  rights over the cloud – install only plugins you trust there. Paper service tokens are refused.
+  See [commands.md](commands.md#how-it-works-security).
 - **Modules belong to tasks.** The first task whose service registers a module id becomes its provider; every service
   of that task (`lobby-1`, `lobby-2`, …) may run it. A service of another task that registers the same id is refused
   – it cannot replace the schema or actions, report status or change settings of that module – until an admin adds

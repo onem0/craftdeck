@@ -93,7 +93,14 @@ API: `/api/v1/permissions/*` – see [api.md](api.md).
 | Node | Default | |
 |---|---|---|
 | `craftdeck.maintenance.bypass` | – | join during maintenance (network, group, task); configurable on the Proxy page |
-| `craftdeck.bridge.status` | op | `/craftdeck` on Paper services |
+| `craftdeck.command.cloud` | – | the in-game admin command `/cloud` (aliases `/craftdeck`, `/cd`) – needed for every sub command, see [commands.md](commands.md) |
+| `craftdeck.command.cloud.<sub>` | – | one sub command: `list` (also `services`), `service`, `tasks`, `task`, `groups`, `start`, `stop`, `restart`, `send`, `connect`, `find`, `players`, `cmd`, `copy`, `maintenance`, `exec` |
+| `craftdeck.command.cloud.notify` | – | live messages about services (starting, online, stopped, crashed); `/cloud notify on\|off` |
+| `craftdeck.bridge.status` | op | `/craftdeck` on Paper services (for players with `craftdeck.command.cloud` the proxy's `/craftdeck` alias answers instead – use `/cloud`, or remove the alias in the bridge settings) |
 | hub command | everyone | set *hub.permission* (Proxy settings) to require a node |
+
+An admin group gets everything with `craftdeck.command.cloud` + `craftdeck.command.cloud.*` (or `*`). A helper who may
+only look: `craftdeck.command.cloud`, `.list`, `.service`, `.find`, `.players`.
+`exec` and `cmd` reach far into the network – give them only to people you trust like a panel user.
 
 Velocity's own commands (`velocity.command.*`, `/server`, …) follow LuckPerms as usual.

@@ -49,6 +49,11 @@ reload.
 - **Bridge** – Velocity: dynamic registration, fallback groups with load balancing, kick → fallback, configurable
   `/hub` commands, player tracking, connect guards for plugins. Paper: service identity and the SDK runtime. Both keep
   working from a cache while the node restarts.
+- **In-game admin command** – `/cloud` (like CloudNet's commands) on every server and the proxy console: list and
+  start services (`/cloud start Lobby 2`), stop/restart with confirmation, move players (`/cloud send all lobby-2`,
+  `group:`/`service:`/`here`), find players, console commands with output, maintenance and its bypass list, live
+  notifications, and the whole CLI through `/cloud exec` – with a permission per sub command, tab completion from
+  live data, and every action in the audit log as `player:<name>` ([docs/commands.md](docs/commands.md)).
 - **Plugin SDK** – declare settings with types (bool, numbers, strings, MiniMessage, colors, blocks, durations,
   date-times, time zones, positions, lists, maps, JSON), sections and translations; or derive them from your
   `config.yml`. Actions with parameter forms, status values and tables, key-value store per scope, network events,
@@ -116,6 +121,7 @@ See [docs/updates.md](docs/updates.md).
 - [Plugin SDK](docs/sdk.md) – settings API, actions, status, kv, events, connect guards
 - [Permissions](docs/permissions.md) – LuckPerms on every service, storage, groups/players/nodes, check across services
 - [Proxy](docs/proxy.md) – server list variants, tab list, maintenance, placeholders
+- [In-game commands](docs/commands.md) – `/cloud`: sub commands, permissions, exec allowlist, security
 - [Updates](docs/updates.md) – channels, what happens on an update, rollback, bridges, program vs. network folder
 - [CLI](docs/cli.md) · [HTTP API](docs/api.md) · [Security](docs/security.md) · [Development](docs/development.md)
 
