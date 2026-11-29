@@ -191,6 +191,9 @@ export async function prepareService (task: TaskEntry, job: Job): Promise<Server
     if (task.maxPlayers) props['max-players'] = String(task.maxPlayers)
     const spFile = join(dir, 'server.properties')
     const cur = existsSync(spFile) ? readFileSync(spFile, 'utf8') : '#Minecraft server properties (craftdeck service)\n'
+    // services are only reachable through the proxy; new Paper versions write white-list=true into a fresh
+    // server.properties – keep it off unless a template, group or task sets it
+    if (!('white-list' in props) && !/^white-list=/m.test(cur)) props['white-list'] = 'false'
     writeFileSync(spFile, updatePropertiesText(cur, props), { mode: 0o600 })
     chmodSync(spFile, 0o600)
     ensurePaperVelocityConfig(dir)
