@@ -52,6 +52,26 @@ gson_jar() { find "$PAPER_LIBS" -name 'gson-*.jar' | sort -V | tail -n1; }
 
 JAVAC=(javac --release 21 -encoding UTF-8 -Xlint:deprecation)
 
+# Maven Central jar, verified against Central's sha1 and a pinned sha256 -> prints the path
+maven_fetch() { # $1 g:a:v, $2 sha256
+  local g a v path file sha1
+  IFS=: read -r g a v <<<"$1"
+  path="${g//.//}/$a/$v/$a-$v.jar"
+  file="$CACHE/maven/$a-$v.jar"
+  if [ ! -f "$file" ]; then
+    mkdir -p "$CACHE/maven"
+    echo "Downloading $a $v …" >&2
+    curl -fsSL -A "$UA" -o "$file.part" "https://repo1.maven.org/maven2/$path"
+    sha1="$(curl -fsSL -A "$UA" "https://repo1.maven.org/maven2/$path.sha1" | cut -c1-40)"
+    echo "$sha1  $file.part" | sha1sum -c --quiet || { rm -f "$file.part"; echo "sha1 mismatch for $a" >&2; exit 1; }
+    mv "$file.part" "$file"
+  fi
+  echo "$2  $file" | sha256sum -c --quiet || { echo "sha256 mismatch for $a (pinned)" >&2; exit 1; }
+  printf '%s' "$file"
+}
+# LuckPerms API (compile only – provided by the LuckPerms plugin at runtime; the bridges work without it)
+LP_API="$(maven_fetch net.luckperms:api:5.4 086e3971ea63c0b5ad567881b2dfd955acbbffa24fe85ceac8abf54b114ce986)"
+
 build_sdk() {
   local cls; cls="$(mktemp -d)"
   "${JAVAC[@]}" -proc:none -cp "$(gson_jar)" -d "$cls" $(find sdk/src/main/java -name '*.java')
@@ -88,12 +108,12 @@ build_bridge() { # $1 paper|velocity
   if [ "$1" = paper ]; then
     ver="$(sed -nE 's/^version: *([^ ]+).*/\1/p' "$dir/src/main/resources/plugin.yml" | head -n1)"
     name="CraftdeckBridge-$ver.jar"
-    "${JAVAC[@]}" -proc:none -cp "$(paper_cp)" -d "$cls" $(find sdk/src/main/java "$dir/src/main/java" -name '*.java')
+    "${JAVAC[@]}" -proc:none -cp "$(paper_cp):$LP_API" -d "$cls" $(find sdk/src/main/java "$dir/src/main/java" -name '*.java')
   else
     ver="$(grep -rhoE 'version = "[^"]+"' "$dir/src/main/java" | head -n1 | sed -E 's/version = "([^"]+)"/\1/')"
     name="craftdeck-bridge-velocity-$ver.jar"
     # -proc:full: Velocity's annotation processor writes velocity-plugin.json
-    "${JAVAC[@]}" -proc:full -cp "$VELOCITY_JAR" -d "$cls" $(find sdk/src/main/java "$dir/src/main/java" -name '*.java')
+    "${JAVAC[@]}" -proc:full -cp "$VELOCITY_JAR:$LP_API" -d "$cls" $(find sdk/src/main/java "$dir/src/main/java" -name '*.java')
     [ -f "$cls/velocity-plugin.json" ] || { echo "velocity-plugin.json missing" >&2; exit 1; }
   fi
   [ -d "$dir/src/main/resources" ] && cp -r "$dir/src/main/resources/." "$cls/"

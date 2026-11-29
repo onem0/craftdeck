@@ -4,6 +4,7 @@ main: dev.craftdeck.bridge.BridgePlugin
 api-version: '1.21'
 description: craftdeck bridge for Paper – connects the server to the craftdeck node and provides the craftdeck SDK to plugins
 author: craftdeck
+softdepend: [LuckPerms]
 commands:
   craftdeck:
     description: Show what the craftdeck bridge knows (service, node connection, services, players)

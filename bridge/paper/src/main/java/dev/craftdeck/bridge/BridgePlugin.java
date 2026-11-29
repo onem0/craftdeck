@@ -30,6 +30,7 @@ import org.bukkit.plugin.java.JavaPlugin;
  * (plugin channel {@value #CHANNEL}).
  */
 public final class BridgePlugin extends JavaPlugin implements Platform {
+    private volatile boolean luckperms;
 
     static final String CHANNEL = "craftdeck:bridge";
     private SdkRuntime runtime;
@@ -48,6 +49,8 @@ public final class BridgePlugin extends JavaPlugin implements Platform {
     @Override
     public void onEnable() {
         getServer().getMessenger().registerOutgoingPluginChannel(this, CHANNEL);
+        luckperms = getServer().getPluginManager().getPlugin("LuckPerms") != null;
+        if (luckperms && runtime != null) PaperPermissions.register(runtime);
         ServiceInfo self = Craftdeck.available() ? Craftdeck.get().self() : null;
         getLogger().info("craftdeck bridge ready" + (self == null ? "" : " – service " + self.name() + (self.task().isEmpty() ? "" : ", task " + self.task())));
     }
@@ -94,6 +97,13 @@ public final class BridgePlugin extends JavaPlugin implements Platform {
     @Override
     public Map<String, Object> serverStatus() {
         Map<String, Object> m = new LinkedHashMap<>();
+        if (luckperms) {
+            try {
+                m.put("luckperms", PaperPermissions.status());
+            } catch (RuntimeException | LinkageError ignored) {
+                // LuckPerms not ready
+            }
+        }
         List<Map<String, Object>> players = new ArrayList<>();
         for (Player p : Bukkit.getOnlinePlayers()) players.add(Map.of("name", p.getName(), "uuid", p.getUniqueId().toString()));
         m.put("players", players);

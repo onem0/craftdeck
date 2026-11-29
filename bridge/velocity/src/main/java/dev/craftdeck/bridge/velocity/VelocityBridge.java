@@ -12,6 +12,7 @@ import com.velocitypowered.api.event.player.ServerConnectedEvent;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
 import com.velocitypowered.api.event.proxy.ProxyShutdownEvent;
+import com.velocitypowered.api.plugin.Dependency;
 import com.velocitypowered.api.plugin.Plugin;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.Player;
@@ -55,12 +56,15 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
  *   <li>registers dynamic services (started by the node) at the proxy and removes them when they stop</li>
  *   <li>fallback groups with load balancing: first join and kicks go to the fallback service with the fewest players</li>
  *   <li>/hub, sending players (SDK, backend plugins), player tracking for the node</li>
- *   <li>{@link ConnectGuard}s: other plugins may deny connections (gate, maintenance, ...)</li>
+ *   <li>{@link ConnectGuard}s: other plugins may deny connections (gates, …)</li>
+ *   <li>maintenance (network, group, task) with bypass, server list (MOTD variants, hover, version text) and tab list
+ *       (animated header/footer) with {placeholders} – see {@link ProxyFeatures}</li>
+ *   <li>permissions of the whole network through LuckPerms on the proxy (if installed) – see {@link Permissions}</li>
  * </ul>
- * It contains no rules of its own about who may join what – that is up to plugins.
  */
 @Plugin(id = "craftdeck-bridge", name = "craftdeck bridge", version = "1.0.0",
-        description = "craftdeck proxy bridge: dynamic services, fallback groups, load balancing, player tracking, SDK", authors = {"craftdeck"})
+        description = "craftdeck proxy bridge: dynamic services, fallback groups, maintenance, server list, tab list, permissions, SDK",
+        authors = {"craftdeck"}, dependencies = {@Dependency(id = "luckperms", optional = true)})
 public final class VelocityBridge implements Platform {
 
     static final MinecraftChannelIdentifier CHANNEL = MinecraftChannelIdentifier.from("craftdeck:bridge");
@@ -73,6 +77,12 @@ public final class VelocityBridge implements Platform {
     private SdkRuntime runtime;
     private Module module;
     private volatile Settings settings = new Settings(Map.of());
+    private ProxyFeatures features;
+    private boolean luckperms;
+
+    Settings settings() {
+        return settings;
+    }
 
     @Inject
     public VelocityBridge(ProxyServer proxy, org.slf4j.Logger log, @DataDirectory Path dataDir) {
@@ -95,16 +105,53 @@ public final class VelocityBridge implements Platform {
                 .description("Players join the service of these groups with the fewest players and come back to them when they are kicked.")
                 .section("hub", "Hub command")
                 .list("hub.commands", FieldType.STRING, List.of("hub", "l"), "Commands that send a player to a fallback service")
+                .string("hub.permission", "", "Permission needed for the hub command (empty = everyone)")
                 .section("messages", "Messages")
                 .minimessage("messages.fallback", "<yellow>You were moved to <server></yellow> <gray>(<reason>)</gray>", "Message after a fallback")
                 .minimessage("messages.hub-none", "<red>No fallback service is reachable right now.</red>", "No fallback service")
                 .minimessage("messages.already", "<gray>You are already there.</gray>", "Already on a fallback service")
                 .minimessage("messages.unreachable", "<red>That service is not reachable right now.</red>", "Target not reachable")
+                .section("maintenance", "Maintenance")
+                .description("Switched on in the panel for the whole network, a group or a task. Players with the bypass permission or on the bypass list may still join.")
+                .string("maintenance.bypass-permission", ProxyFeatures.BYPASS_DEFAULT, "Bypass permission")
+                .list("maintenance.bypass-players", FieldType.STRING, List.of(), "Bypass list (player names or UUIDs)")
+                .minimessage("maintenance.kick", "<red>The network is in maintenance.</red>\n<gray>Please try again later.</gray>", "Kick message (network maintenance)")
+                .minimessage("maintenance.denied", "<red>This server is in maintenance right now.</red>", "Message for services in maintenance")
+                .minimessage("maintenance.motd-line1", "<red><bold>Maintenance</bold></red>", "Server list, line 1 (during maintenance)")
+                .minimessage("maintenance.motd-line2", "<gray>We are back soon.</gray>", "Server list, line 2 (during maintenance)")
+                .string("maintenance.version-text", "<red>Maintenance</red>", "Version text during maintenance (shown instead of the player count; empty = unchanged)")
+                .section("motd", "Server list (MOTD)")
+                .bool("motd.enabled", false, "Set the server list text")
+                .json("motd.variants", List.of(Map.of("line1", "<gradient:#7bd3ff:#b18cff><bold>A craftdeck network</bold></gradient>", "line2", "<gray>{online} players online</gray>")),
+                        "Variants: [{\"line1\", \"line2\", \"if\": placeholder (optional, \"!name\" = not)}]")
+                .enumeration("motd.mode", "rotate", List.of("rotate", "random"), "Change the variant (rotate: every few seconds, random: on every ping)")
+                .integer("motd.rotate-seconds", 10, "Seconds per variant (rotate)").min(1)
+                .string("motd.version-text", "", "Version text (shown to clients with another version; empty = unchanged)")
+                .integer("motd.max-players", 0, "Shown max players (0 = unchanged)").min(0)
+                .bool("motd.hover", false, "Player list on hover")
+                .list("motd.hover-lines", FieldType.STRING, List.of(), "Own hover lines instead of the player names")
+                .integer("motd.hover-max", 10, "Player names on hover (max)").min(0)
+                .section("tablist", "Tab list")
+                .bool("tablist.enabled", false, "Set header and footer")
+                .json("tablist.header", List.of("<gradient:#7bd3ff:#b18cff><bold>A craftdeck network</bold></gradient>"), "Header frames (one text per frame, \\n = new line)")
+                .json("tablist.footer", List.of("<gray>You are on <white>{server}</white> · <white>{online}</white> online</gray>"), "Footer frames")
+                .integer("tablist.interval-ms", 1000, "Milliseconds per frame").min(250)
+                .json("tablist.groups", Map.of(), "Per group: {\"lobby\": {\"header\": [...], \"footer\": [...]}}")
                 .build(), s -> {
                     settings = s;
                     registerHubCommands();
+                    if (features != null) features.apply();
                 });
         settings = module.settings();
+        features = new ProxyFeatures(this, proxy);
+        proxy.getEventManager().register(this, features);
+        CraftdeckProxy.addGuard((player, server, group, initial) -> features.guard(player, server));
+        features.apply();
+        luckperms = proxy.getPluginManager().isLoaded("luckperms");
+        if (luckperms) {
+            Permissions.register(runtime);
+            log.info("LuckPerms found – network permissions are managed through craftdeck");
+        }
         module.status(() -> {
             List<List<Object>> rows = new ArrayList<>();
             for (RegisteredServer rs : proxy.getAllServers()) {
@@ -251,6 +298,8 @@ public final class VelocityBridge implements Platform {
         String first = names.get(0);
         SimpleCommand hub = inv -> {
             if (!(inv.source() instanceof Player p)) return;
+            String perm = settings.getString("hub.permission", "");
+            if (!perm.isBlank() && !p.hasPermission(perm)) return;
             String cur = p.getCurrentServer().map(s -> s.getServerInfo().getName()).orElse("");
             if (isFallback(cur)) {
                 p.sendMessage(msg("messages.already", cur, null));
@@ -359,6 +408,13 @@ public final class VelocityBridge implements Platform {
         }
         m.put("players", players);
         m.put("proxy", true);
+        if (luckperms) {
+            try {
+                m.put("luckperms", Permissions.status());
+            } catch (RuntimeException | LinkageError ignored) {
+                // LuckPerms not ready
+            }
+        }
         return m;
     }
 

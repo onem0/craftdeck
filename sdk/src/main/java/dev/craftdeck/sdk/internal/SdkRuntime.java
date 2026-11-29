@@ -76,6 +76,10 @@ public final class SdkRuntime implements Craftdeck {
     private final Map<String, List<BiConsumer<String, Object>>> kvWatch = new ConcurrentHashMap<>();
     private final Map<String, List<Consumer<NetworkEvent>>> listeners = new ConcurrentHashMap<>();
     private final Map<String, ModuleImpl> modules = new ConcurrentHashMap<>();
+    private final Map<String, Supplier<String>> localPlaceholders = new ConcurrentHashMap<>();
+    private volatile Map<String, String> remotePlaceholders = Map.of();
+    private final Map<String, Function<Map<String, Object>, Map<String, Object>>> requestHandlers = new ConcurrentHashMap<>();
+    private static final java.util.regex.Pattern PLACEHOLDER = java.util.regex.Pattern.compile("[a-z0-9_]{1,48}");
     private volatile InputStream stream;
 
     public SdkRuntime(Platform platform) throws IOException {
@@ -273,9 +277,74 @@ public final class SdkRuntime implements Craftdeck {
                         d.get("data") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of());
                 fire(ev.type(), ev);
             }
+            case "request" -> handleRequest(str(d.get("request")), str(d.get("op")), d.get("params") instanceof Map<?, ?> p ? (Map<String, Object>) p : Map.of());
             case "ping" -> { /* keep-alive */ }
             default -> platform.runMain(() -> platform.onPlatformEvent(event, d));
         }
+    }
+
+    /**
+     * Internal (bridges only): handles a request of the node ("op") and answers it. The handler runs on an SDK thread,
+     * not on the main thread; it returns {ok, message, data}.
+     */
+    public void handle(String op, Function<Map<String, Object>, Map<String, Object>> handler) {
+        requestHandlers.put(op, handler);
+    }
+
+    private void handleRequest(String id, String op, Map<String, Object> params) {
+        if (id == null) return;
+        exec.execute(() -> {
+            Map<String, Object> body = new LinkedHashMap<>();
+            Function<Map<String, Object>, Map<String, Object>> h = requestHandlers.get(op);
+            try {
+                if (h == null) { body.put("ok", false); body.put("message", "unsupported here: " + op); }
+                else body.putAll(h.apply(params));
+            } catch (RuntimeException e) {
+                body.put("ok", false);
+                body.put("message", "error: " + e.getMessage());
+            }
+            body.putIfAbsent("ok", true);
+            body.putIfAbsent("message", "");
+            body.putIfAbsent("data", Map.of());
+            postAsync("/sdk/actions/" + id, body);
+        });
+    }
+
+    @Override
+    public void placeholder(String name, Supplier<String> value) {
+        if (name == null || !PLACEHOLDER.matcher(name).matches()) throw new IllegalArgumentException("placeholder name: a-z, 0-9, _ (max 48)");
+        if (value == null) localPlaceholders.remove(name);
+        else localPlaceholders.put(name, value);
+    }
+
+    @Override
+    public String placeholderValue(String name) {
+        Supplier<String> s = localPlaceholders.get(name);
+        if (s != null) {
+            try {
+                String v = s.get();
+                return v == null ? "" : v;
+            } catch (RuntimeException e) {
+                return "";
+            }
+        }
+        return remotePlaceholders.getOrDefault(name, "");
+    }
+
+    @Override
+    public Map<String, String> placeholders() {
+        Map<String, String> out = new LinkedHashMap<>(remotePlaceholders);
+        for (String k : localPlaceholders.keySet()) out.put(k, placeholderValue(k));
+        return out;
+    }
+
+    private Map<String, String> evaluateLocalPlaceholders() {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (String k : localPlaceholders.keySet()) {
+            String v = placeholderValue(k);
+            out.put(k, v.length() > 256 ? v.substring(0, 256) : v);
+        }
+        return out;
     }
 
     private void fire(String type, NetworkEvent ev) {
@@ -319,6 +388,11 @@ public final class SdkRuntime implements Craftdeck {
                 }
             }
         }
+        if (n.get("placeholders") instanceof Map<?, ?> ph) {
+            Map<String, String> m = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> e : ph.entrySet()) m.put(String.valueOf(e.getKey()), String.valueOf(e.getValue()));
+            remotePlaceholders = m;
+        }
         services = sv;
         groupInfos = gr;
         maintenance = Boolean.TRUE.equals(n.get("maintenance"));
@@ -352,7 +426,7 @@ public final class SdkRuntime implements Craftdeck {
             } catch (RuntimeException e) {
                 server = Map.of();
             }
-            statuses.complete(Map.of("modules", out, "server", server));
+            statuses.complete(Map.of("modules", out, "server", server, "placeholders", evaluateLocalPlaceholders()));
         });
         try {
             post("/sdk/status", statuses.get(5, TimeUnit.SECONDS), 5);
