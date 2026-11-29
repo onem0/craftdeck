@@ -69,6 +69,7 @@ reload.
 |---|---|
 | ![Cloud](docs/screenshots/cloud.png) | ![Module settings](docs/screenshots/module.png) |
 | ![Console](docs/screenshots/server-console.png) | ![Templates](docs/screenshots/templates.png) |
+| ![Proxy: server list](docs/screenshots/proxy.png) | ![Permissions](docs/screenshots/permissions.png) |
 
 ## Install
 

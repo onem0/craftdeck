@@ -83,6 +83,12 @@ await shoot('dashboard', '/', { before: async (p) => {
 // only when an update is available on this node
 await shoot('update-banner', '/', { width: 1440, height: 420 })
 await shoot('updates', '/updates', { height: 1250 })
+await shoot('proxy', '/proxy', { height: 1000 })
+await shoot('permissions', '/permissions', { height: 950, before: async (p) => {
+  await p.getByRole('tab', { name: 'Groups' }).click()
+  await p.getByRole('button', { name: /^moderator/ }).first().click()
+  await p.waitForTimeout(1500)
+} })
 await shoot('cloud', '/cloud')
 await shoot('templates', '/cloud', { before: async (p) => {
   await p.getByRole('tab', { name: 'Templates', exact: true }).click()
