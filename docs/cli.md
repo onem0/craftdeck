@@ -15,7 +15,7 @@
   `'groups=["lobby"]'`, `'restart={"mode":"always"}'`), otherwise as strings.
 
 ```text
-craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1:8421)
+craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1:8420)
 
   status                                   all servers, host, network summary
   server list | info <id>
@@ -83,6 +83,15 @@ craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1
   settings get | set key=value ... | password set (reads stdin) | password off | token rotate | panel-restart
   api <GET|POST|PUT|DELETE> <path> [json]   raw API access, e.g. craftdeck api GET /servers/main
   routes                                    list all API routes
+  version                                   running craftdeck version (id, commit) and this CLI's version
+  update status | check                     craftdeck updates: installed version, channel, available update, versions
+  update apply [version]                    install + switch + restart ONLY the panel (release tag, commit or installed id)
+  update rollback [version] | skip [version]   back to the previous/an installed version | do not offer a version
+  update channel release|source|branch|off [--repo owner/name] [--dir PATH] [--branch NAME]
+  update set key=value ...                  intervalMinutes autoInstall window=04:00-05:00 prerelease keep apiBase repoUrl
+  update bridges                            bridge plugin of every service: current / outdated
+  update bridge <service> now|on-restart|cancel [--warn S]   swap it (now = restart with the usual warning)
+  update rolling <task> [--warn S]          replace dynamic services with an outdated bridge (empty ones first)
 
 Global: --json (machine readable), --actor NAME (shown in the audit log), CRAFTDECK_URL, CRAFTDECK_TOKEN, CRAFTDECK_HOME
 ```
@@ -117,6 +126,11 @@ craftdeck module action my-plugin reload --service lobby-1
 
 # players
 craftdeck send <player-uuid> group:main
+
+# updates of craftdeck itself (docs/updates.md)
+craftdeck update status
+craftdeck update apply
+craftdeck update bridges
 
 # automation: a weekly restart and a module action at a fixed time
 craftdeck rules add --name "Weekly restart" --cron "0 5 * * 1" --action '{"type":"restart","server":"main"}' --enabled

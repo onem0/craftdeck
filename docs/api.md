@@ -95,7 +95,7 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `GET` | `/api/v1/cloud` | Cloud overview: nodes (RAM use), groups, tasks, services with state and players, recent events |
 | `PUT` | `/api/v1/cloud/maintenance` | Network maintenance flag on/off (body: enabled) – pushed to all services; enforced by a plugin (e.g. a maintenance module) |
 | `GET` | `/api/v1/cloud/nodes` | Nodes with RAM budget and use |
-| `PUT` | `/api/v1/cloud/nodes/:id` | Change a node (body: name, address, ramBudgetMb, portRange, rconPortRange, maxServices, servicesDir) |
+| `PUT` | `/api/v1/cloud/nodes/:id` | Change a node (body: name, address, ramBudgetMb, portRange, rconPortRange, maxServices, servicesDir, tmuxPrefix) |
 | `GET` | `/api/v1/cloud/groups` | Groups |
 | `POST` | `/api/v1/cloud/groups` | Create a group (body: name, templates, jvmFlags, properties, fallback, maintenance, env, restart) |
 | `PUT` | `/api/v1/cloud/groups/:name` | Change a group (same fields as create) |
@@ -151,3 +151,13 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `GET` | `/api/v1/cloud/network` | Network view: services, groups, players (as the SDK sees it) |
 | `GET` | `/api/v1/events` | Recent network events (query: since) – or a live stream with ?stream=1 (server-sent events) |
 | `POST` | `/api/v1/players/:uuid/send` | Send a player to group:NAME or service:NAME (body: target) |
+| `GET` | `/api/v1/system/version` | Running craftdeck version (id, commit) and whether its startup went through – used as health check |
+| `GET` | `/api/v1/updates` | Update status: installed version, channel, available update (notes / commits), installed versions, bridges |
+| `POST` | `/api/v1/updates/check` | Check the update channel now |
+| `POST` | `/api/v1/updates/apply` | Install and switch to the available update (or body: version – a release tag, a commit or an installed id); restarts only the panel service (job) |
+| `POST` | `/api/v1/updates/rollback` | Switch back to the previous (or body: version) installed version and restart the panel service (job) |
+| `POST` | `/api/v1/updates/skip` | Do not offer this update (body: version, default the available one) |
+| `PUT` | `/api/v1/updates/settings` | Update settings (body: channel, repo, repoUrl, apiBase, sourceDir, branch, intervalMinutes, autoInstall, window, prerelease, keep, skip) |
+| `GET` | `/api/v1/updates/bridges` | Bridge plugin of every service compared with the one this craftdeck version ships |
+| `POST` | `/api/v1/updates/bridges/:id` | Update the bridge of a service (body: mode now\|on-restart\|cancel, warnSeconds) – "now" restarts it with the usual warning (job) |
+| `POST` | `/api/v1/updates/rolling/:task` | Replace the dynamic services of a task that run an outdated bridge (empty first, new service before the old one stops; body: warnSeconds) (job) |
