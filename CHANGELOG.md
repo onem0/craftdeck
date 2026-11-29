@@ -47,6 +47,10 @@ starts with 0.2.0.
 - The `gated` flag of groups (access rules belong into plugins, see connect guards).
 - Firmware throttling flags and other board-specific host data.
 
+### Fixed
+- Dynamic services start with `white-list=false` unless a template, group or task sets it – new Paper versions write
+  `white-list=true` into a fresh `server.properties`, which locked everyone out of services built from small templates.
+
 ### Security
 - Secret files (`forwarding.secret`, `*.env`, `.craftdeck/`) can no longer be opened or edited in the panel's file
   editor (downloading them was already blocked); the check runs on the normalised path.
