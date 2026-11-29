@@ -71,7 +71,7 @@ const en = {
     rolling: 'Replace {task} (rolling)', rollingConfirm: 'Replace the services of {task} with fresh ones that run the new bridge? Empty services go first; a new service starts before an old one stops; players get the usual warning.',
     bridgeNowConfirm: 'Restart {s} now to swap its bridge? {n} player(s) online – they get the usual warning.',
     bridgeState: { current: 'current', outdated: 'outdated', missing: 'missing', unknown: 'unknown' },
-    versions: 'Installed versions', current: 'current', previous: 'previous', rollbackTo: 'Switch to', rollbackConfirm: 'Switch to {v} and restart the panel? (The database is kept.)',
+    versions: 'Installed versions', current: 'current', previous: 'previous', failedVersion: 'failed health check', rollbackTo: 'Switch to', rollbackConfirm: 'Switch to {v} and restart the panel? (The database is kept.)',
     settings: 'Update settings', sourceDir: 'Local git checkout', branch: 'Branch', interval: 'Check every … minutes (0 = only manually)',
     autoInstall: 'Install panel updates automatically', autoInstallHint: 'Only inside the time window, only the panel – bridges and services are never restarted automatically.',
     window: 'Time window (HH:MM-HH:MM)', prerelease: 'Offer pre-releases', keep: 'Installed versions to keep', repoHint: 'Default: the repository this build comes from ({r}).',

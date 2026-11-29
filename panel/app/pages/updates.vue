@@ -112,6 +112,7 @@
                   <td class="px-2 py-1">
                     <UBadge v-if="v.current" color="success" variant="subtle" :label="t('selfUpdate.current')" />
                     <UBadge v-else-if="v.id === s.previous" color="neutral" variant="subtle" :label="t('selfUpdate.previous')" />
+                    <UBadge v-else-if="v.failed" color="error" variant="subtle" :label="t('selfUpdate.failedVersion')" />
                   </td>
                   <td class="px-2 py-1 text-right">
                     <UButton v-if="!v.current" size="xs" color="neutral" variant="soft" icon="i-lucide-undo-2" :label="t('selfUpdate.rollbackTo')" :disabled="busy" @click="doRollback(v.id)" />

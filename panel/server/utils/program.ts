@@ -124,7 +124,7 @@ export function jarFingerprint (file: string): string | null {
 
 // ---------------------------------------------------------------- versions
 
-export interface InstalledVersion { id: string; dir: string; version: string; commit: string; builtAt: string; current: boolean; running: boolean }
+export interface InstalledVersion { id: string; dir: string; version: string; commit: string; builtAt: string; current: boolean; running: boolean; failed: boolean }
 interface HistoryEntry { at: string; from: string | null; to: string; reason: string }
 
 function historyFile (root: string): string { return join(root, 'history.json') }
@@ -143,25 +143,40 @@ export function listVersions (root = programRoot()): InstalledVersion[] {
   if (!root || !existsSync(join(root, 'versions'))) return []
   const cur = currentId(root)
   const running = basename(PROGRAM_DIR)
+  const failed = failedIds(root)
   return readdirSync(join(root, 'versions'))
     .filter(n => !n.startsWith('.') && existsSync(join(root, 'versions', n, 'panel', 'bin', 'server.mjs')))
     .map((id) => {
       const dir = join(root, 'versions', id)
       const b = versionInfo(dir)
-      return { id, dir, version: b?.version || id, commit: b?.commit || '', builtAt: b?.builtAt || statSync(dir).mtime.toISOString(), current: id === cur, running: id === running }
+      return { id, dir, version: b?.version || id, commit: b?.commit || '', builtAt: b?.builtAt || statSync(dir).mtime.toISOString(), current: id === cur, running: id === running, failed: failed.has(id) }
     })
     .sort((a, b) => b.builtAt.localeCompare(a.builtAt))
 }
 
-/** The version to go back to: the one that was active before the current one. */
+const AUTO_ROLLBACK = /^automatic rollback/
+
+/** Versions whose last start failed the health check (the updater went back from them) and were not fixed since. */
+function failedIds (root: string): Set<string> {
+  const out = new Set<string>()
+  for (const e of installHistory(root)) {
+    if (AUTO_ROLLBACK.test(e.reason) && e.from) out.add(e.from)
+    else if (!AUTO_ROLLBACK.test(e.reason)) out.delete(e.to)
+  }
+  return out
+}
+
+/** The version to go back to: the one that was active before the current one (never one that failed). */
 export function previousId (root = programRoot()): string | null {
   const cur = currentId(root)
   const h = installHistory(root)
+  const failed = root ? failedIds(root) : new Set<string>()
   for (let i = h.length - 1; i >= 0; i--) {
     const e = h[i]!
-    if (e.to === cur && e.from && e.from !== cur && existsSync(join(root!, 'versions', e.from))) return e.from
+    if (AUTO_ROLLBACK.test(e.reason)) continue
+    if (e.to === cur && e.from && e.from !== cur && !failed.has(e.from) && existsSync(join(root!, 'versions', e.from))) return e.from
   }
-  return listVersions(root).find(v => v.id !== cur)?.id || null
+  return listVersions(root).find(v => v.id !== cur && !v.failed)?.id || null
 }
 
 /** Points <root>/current to versions/<id> (atomic rename of a new symlink) and records it. */

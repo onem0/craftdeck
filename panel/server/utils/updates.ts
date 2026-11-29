@@ -605,7 +605,7 @@ export function updateStatus () {
     busy,
     current: currentId(root),
     previous: previousId(root),
-    versions: listVersions(root).map(v => ({ id: v.id, version: v.version, commit: v.commit, builtAt: v.builtAt, current: v.current, running: v.running })),
+    versions: listVersions(root).map(v => ({ id: v.id, version: v.version, commit: v.commit, builtAt: v.builtAt, current: v.current, running: v.running, failed: v.failed })),
     bridges: bridgeStates().map(b => ({ service: b.service, state: b.state }))
   }
 }

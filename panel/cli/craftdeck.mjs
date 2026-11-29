@@ -515,7 +515,7 @@ function printUpdateStatus (s) {
     console.log('  -> craftdeck update apply   (or: update skip)')
   } else console.log(`\nno update available${s.skipped ? ` (skipped: ${s.skipped})` : ''}`)
   if (s.lastResult) console.log(`last update ${s.lastResult.from} -> ${s.lastResult.to}: ${s.lastResult.ok ? 'ok' : `FAILED (${s.lastResult.error})${s.lastResult.rolledBack ? ', rolled back' : ''}`} ${s.lastResult.at}`)
-  if (s.versions.length) { console.log(''); table(s.versions.map(v => ({ version: v.id, commit: (v.commit || '').slice(0, 7), built: v.builtAt.slice(0, 16), state: [v.current && 'current', v.running && 'running', v.id === s.previous && 'previous'].filter(Boolean).join(', ') })), ['version', 'commit', 'built', 'state']) }
+  if (s.versions.length) { console.log(''); table(s.versions.map(v => ({ version: v.id, commit: (v.commit || '').slice(0, 7), built: v.builtAt.slice(0, 16), state: [v.current && 'current', v.running && 'running', v.id === s.previous && 'previous', v.failed && 'FAILED health check'].filter(Boolean).join(', ') })), ['version', 'commit', 'built', 'state']) }
   const old = s.bridges.filter(b => b.state !== 'current')
   if (old.length) console.log(`\nbridge not current on: ${old.map(b => `${b.service} (${b.state})`).join(', ')}  -> craftdeck update bridges`)
 }
