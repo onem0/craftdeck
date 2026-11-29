@@ -1,0 +1,20 @@
+[Unit]
+Description=craftdeck panel (Minecraft network management)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=CRAFTDECK_HOME=@HOME_DIR@
+Environment=NODE_ENV=production
+ExecStart=@NODE@ @APP@/bin/server.mjs
+Restart=on-failure
+RestartSec=5
+# The Minecraft servers run in their own tmux sessions/scopes, outside of this service:
+# stopping or restarting the panel never stops a server.
+KillMode=mixed
+NoNewPrivileges=yes
+MemoryMax=400M
+
+[Install]
+WantedBy=default.target
