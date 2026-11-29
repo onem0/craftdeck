@@ -232,6 +232,12 @@ export function completeSetup (o: SetupInput, who: Actor): Job {
   const memory = String(o.lobbyMemory || '1G')
   if (!/^\d{1,6}[MG]$/.test(memory)) throw createError({ statusCode: 400, statusMessage: 'lobbyMemory: e.g. 1G or 768M' })
   return startJob('setup.complete', null, who, async (job) => {
+    // the default proxy may still be starting (first start of the panel): wait for it before changing it
+    if (bootstrapJob) {
+      jobLog(job, 'waiting for the default proxy to be ready …')
+      const bj = getJob(bootstrapJob)
+      while (bj.state === 'running') await new Promise(r => setTimeout(r, 500))
+    }
     // the proxy: create it if there is none, or move the default proxy to another port
     const proxy = proxyEntry()
     if (!proxy) {
