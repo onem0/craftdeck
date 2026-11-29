@@ -1,0 +1,119 @@
+<div align="center">
+
+# craftdeck
+
+**A small, self-hosted Minecraft cloud – nodes, templates, tasks and services for Paper and Velocity – with a web
+panel, a CLI, a network API and a plugin SDK.**
+
+Static and dynamic services · restart policies · autoscaling · fallback groups · plugin settings in the panel · any
+systemd Linux (x86_64 / ARM64)
+
+</div>
+
+![Dashboard](docs/screenshots/dashboard.png)
+
+## What it is
+
+craftdeck runs your Minecraft network the way CloudNet does, without the cluster: **tasks** describe services
+(type, version, memory, templates, min/max count), the **node** starts them from **templates**, keeps them running
+according to their **restart policy**, scales dynamic tasks with the player count, and registers them at the proxy.
+Existing servers are adopted in place as static services – nothing has to be moved.
+
+It is deliberately **bare metal**: craftdeck has no lobby, gate, permission or minigame logic. Everything like that
+is a plugin of your own that talks to the cloud through the [SDK](docs/sdk.md) – and the panel renders the plugin's
+settings, actions and status from the schema the plugin declares, per network, group, task or service, with live
+reload.
+
+| Core (this repository) | Your plugins (not part of craftdeck) |
+|---|---|
+| node, templates, groups, tasks, static + dynamic services | lobbies, countdowns, NPCs, minigames |
+| restart policies, autoscaling, RAM budget, ports, CPU priorities | who may join what (gates, whitelists, maintenance rules) |
+| console, logs, files, plugins (Modrinth), worlds, automation, audit log | permissions integration, MOTD / tab list |
+| REST API, event stream, key-value store, channels | anything that uses the network state |
+| bridge for Velocity + Paper (registration, fallback, `/hub`, player tracking) | |
+| SDK: settings schemas, actions, status, kv, events, connect guards | |
+
+## Features
+
+- **Cloud** – nodes with RAM budget and port ranges; templates (file browser, ZIP and world upload with checks,
+  Modrinth install, copy from a running server, never containing secrets); groups with shared templates, JVM flags,
+  `server.properties`, environment and fallback flag; tasks with min/max services, start order, autoscaling and
+  maintenance; dynamic services from templates with deployments back into templates; static services in existing
+  folders. Shared jar cache (PaperMC Fill API, sha256) and a shared Paper runtime per build – a new service starts
+  in seconds.
+- **Restart policies** like CloudNet – `always` / `on-crash` / `never`, delay, maximum restarts per time window,
+  behaviour in maintenance; per group, task and service. Dynamic services are replaced by fresh ones, static ones
+  restarted. Deliberate stops are always respected.
+- **Bridge** – Velocity: dynamic registration, fallback groups with load balancing, kick → fallback, configurable
+  `/hub` commands, player tracking, connect guards for plugins. Paper: service identity and the SDK runtime. Both keep
+  working from a cache while the node restarts.
+- **Plugin SDK** – declare settings with types (bool, numbers, strings, MiniMessage, colors, blocks, durations,
+  date-times, time zones, positions, lists, maps, JSON), sections and translations; or derive them from your
+  `config.yml`. Actions with parameter forms, status values and tables, key-value store per scope, network events,
+  channels, sending players.
+- **Panel** – dashboard, cloud view, per-server console (live), logs, players, `server.properties` form with
+  explanations, file editor (backups before every write), JVM and CPU priorities, plugin management with Modrinth
+  (sha512) and update checks, worlds (gamerules, border, new/switch/archive), modules (generic pages rendered from
+  plugin schemas), automation (date/time or cron → commands, broadcasts, restarts, module actions), audit log.
+  Works on phones, dark mode.
+- **CLI and API** – everything the panel does, scriptable (`craftdeck help`, [docs/cli.md](docs/cli.md),
+  [docs/api.md](docs/api.md)).
+- **Safe by default** – binds to 127.0.0.1 unless you choose interfaces (LAN, Tailscale), IP allowlist, Host header
+  check, CSRF protection, optional bcrypt password, API token in a 0600 file, per-service tokens that only work on the
+  SDK endpoints, no shell, hash-verified downloads. Servers run outside the panel's cgroup – restarting the panel never
+  stops a server. See [docs/security.md](docs/security.md).
+
+| | |
+|---|---|
+| ![Cloud](docs/screenshots/cloud.png) | ![Module settings](docs/screenshots/module.png) |
+| ![Console](docs/screenshots/server-console.png) | ![Templates](docs/screenshots/templates.png) |
+
+## Install
+
+Requirements: Linux with systemd (x86_64 or ARM64), **Node.js ≥ 22.13** (24 recommended), `tmux`, Java for your
+servers (Paper 26.x and Velocity 4.x need Java 25).
+
+```sh
+# from a release (prebuilt panel, bridge and SDK jars)
+sha256sum -c SHA256SUMS --ignore-missing
+tar -xzf craftdeck-0.2.0.tar.gz && cd craftdeck-0.2.0
+scripts/install.sh                            # binds to 127.0.0.1; e.g. --bind "127.0.0.1,eth0,tailscale0"
+
+# from source
+git clone <this repository> craftdeck && cd craftdeck
+./build.sh                                    # SDK + bridge jars (plain javac, downloads verified build deps once)
+scripts/install.sh
+```
+
+The installer copies the panel to `~/.craftdeck/app`, creates the systemd user service `craftdeck`, links the CLI
+to `~/.local/bin/craftdeck` and puts the bridge plugins into `~/.craftdeck/bridge/`. Then follow the
+**[quickstart](docs/quickstart.md)** to set up a proxy, a dynamic lobby and a static main server.
+
+## Documentation
+
+- [Concepts](docs/concepts.md) – nodes, templates, groups, tasks, services, restart policies, autoscaling, bridge,
+  comparison with CloudNet, trust model
+- [Quickstart](docs/quickstart.md) – a network from scratch, or adopt existing servers
+- [Plugin SDK](docs/sdk.md) – settings API, actions, status, kv, events, connect guards
+- [CLI](docs/cli.md) · [HTTP API](docs/api.md) · [Security](docs/security.md) · [Development](docs/development.md)
+
+## Configuration
+
+`~/.craftdeck/config.json` (mostly edited from the panel):
+
+| Key | Meaning |
+|---|---|
+| `panel.port` / `panel.bind` | port and bind addresses (IPs or interface names; the settings page lists detected interfaces) |
+| `panel.allowlist` / `panel.allowedHosts` | allowed client networks (CIDR) and extra host names |
+| `panel.auth` | optional password (bcrypt hash), session length |
+| `servers[]` | registered servers and services: id, type, role, directory, tmux session, port, priority, autostart |
+| `cloud.nodes[]` / `cloud.groups[]` / `cloud.tasks[]` | the cloud: see [concepts](docs/concepts.md) |
+| `extraPriority[]` | other tmux sessions that should get less CPU (e.g. a heavy background job) |
+
+Module settings, key-value entries, rules, sessions and the audit log are in `~/.craftdeck/data/craftdeck.db`
+(SQLite), templates in `~/.craftdeck/templates/`, services in `~/.craftdeck/services/`.
+
+## License
+
+[MIT](LICENSE) © 2026 Neo Karbach. Minecraft is a trademark of Mojang AB; this project is not affiliated with Mojang,
+Microsoft, PaperMC or CloudNet.

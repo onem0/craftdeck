@@ -1,0 +1,68 @@
+# Development
+
+```
+panel/      Nuxt 4 app: UI (app/), API and cloud manager (server/), CLI (cli/craftdeck.mjs)
+sdk/        Java SDK for plugins (API only, no dependencies besides Gson at runtime)
+bridge/     bridge plugins: paper/ (CraftdeckBridge) and velocity/ (craftdeck-bridge), both contain the SDK runtime
+scripts/    install.sh, systemd unit template, release.sh
+test/       CLI test, panel E2E test, screenshots, a tiny Minecraft test client and a cloud scenario
+docs/       documentation
+```
+
+## Building
+
+```sh
+cd panel && pnpm install && pnpm dev          # UI + API on http://localhost:3000 (uses ~/.craftdeck unless CRAFTDECK_HOME is set)
+npx nuxt build                                # production build in panel/.output (started by panel/bin/server.mjs)
+node cli/craftdeck.mjs help
+
+./build.sh                                    # sdk/dist/craftdeck-sdk-<v>.jar, dist/CraftdeckBridge-<v>.jar, dist/craftdeck-bridge-velocity-<v>.jar
+PAPER_LIBS=/path/to/paper/libraries VELOCITY_JAR=/path/to/velocity.jar ./build.sh bridge-paper   # use existing jars
+scripts/release.sh                            # release/: tarball with the prebuilt panel, jars, SHA256SUMS
+```
+
+The Java parts are built with plain `javac --release 21` and `jar` – no Gradle. Without `PAPER_LIBS` /
+`VELOCITY_JAR`, `build.sh` downloads Paper and Velocity once into `.cache/` (PaperMC Fill API, sha256 verified).
+
+## A test node
+
+Never test against a production network. A second node on the same machine is cheap – it only needs its own
+`CRAFTDECK_HOME`, panel port and port ranges:
+
+```sh
+export CRAFTDECK_HOME=/var/tmp/cd-test/home
+mkdir -p $CRAFTDECK_HOME
+# first start creates config.json and the API token; then set the port and a separate port range
+(cd panel && node bin/server.mjs) &         # stop it again after the first start
+node panel/cli/craftdeck.mjs settings get   # works with CRAFTDECK_HOME set
+```
+
+In `$CRAFTDECK_HOME/config.json` set `panel.port` (e.g. `8421`), `panel.bind: ["127.0.0.1"]` and give the node
+(`cloud.nodes[0]`) its own `portRange` / `rconPortRange` and `servicesDir`. tmux session names of services include a
+short hash of `CRAFTDECK_HOME`, so two nodes on one machine never collide. Then set up a test proxy (offline mode,
+`bind = "127.0.0.1:25599"`, modern forwarding with its own secret, the Velocity bridge), a static `Main` task and a
+dynamic `Lobby` task as in the [quickstart](quickstart.md). Copy `dist/*.jar` into `$CRAFTDECK_HOME/bridge/` so new
+services get the Paper bridge.
+
+## Tests
+
+| Test | What it covers |
+|---|---|
+| `CRAFTDECK_HOME=<test home> test/cli-test.sh node panel/cli/craftdeck.mjs` | every CLI command once; creates and removes its own group, template, task, service and a standalone server |
+| `PLAYWRIGHT=<path to playwright> node test/panel-e2e.mjs http://127.0.0.1:8421` | the panel in a headless browser: dashboard, cloud, module settings, console, files, plugins, wizard, automation |
+| `CRAFTDECK_HOME=<test home> TEST_PORT=25599 python3 test/scenario_cloud.py` | with the Minecraft test client (`test/mctest.py`, protocol of Minecraft 26.3, offline mode only): join → fallback lobby, player tracking, sending, crash of a static service (restart policy, fallback of its players), `/stop` in a dynamic service (replacement), autoscaling up and down, panel restart without stopping servers |
+| `CRAFTDECK_HOME=<home> PROXY_PORT=25565 python3 test/checks.py` | MOTD ping, online mode of the proxy, every Paper backend refuses direct connections |
+| `node test/screenshots.mjs http://127.0.0.1:8421 docs/screenshots` | README screenshots (personal data is replaced before the shot) |
+
+`mctest.py` speaks just enough of the protocol for these tests (login, configuration, play: chat, commands, entity
+and block updates, boss bars). Use it only against a proxy in offline mode that is bound to 127.0.0.1.
+
+## Conventions
+
+- English everywhere: code, comments, logs, error messages, UI, docs. UI strings live in
+  `panel/app/locales/messages.ts`.
+- Conventional commits (`feat(cloud): …`, `fix(bridge): …`, `docs: …`).
+- No personal data in the repository: no real player names, UUIDs, IP addresses, home paths, host names or tokens –
+  also not in screenshots, tests or examples.
+- The core has no game logic. If a feature only makes sense for one kind of network, it belongs into a plugin that
+  uses the SDK.

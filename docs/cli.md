@@ -1,0 +1,122 @@
+# CLI
+
+`craftdeck` talks to the panel's local HTTP API (default `http://127.0.0.1:8420`) with the token from
+`~/.craftdeck/api-token`. Everything the web panel can do is available here, which also makes it easy to automate
+(cron jobs, scripts, assistants with shell access).
+
+- `--json` prints machine-readable output.
+- `--actor NAME` (or `CRAFTDECK_ACTOR`) is written to the audit log, e.g. `--actor backup-script`.
+- `CRAFTDECK_URL`, `CRAFTDECK_TOKEN`, `CRAFTDECK_HOME` override the defaults (with `CRAFTDECK_HOME` the CLI reads the
+  port and token of that node).
+- Long actions (start/stop/restart, launches, updates, installs, template copies) run as background jobs; the CLI
+  follows the job and prints its log. Stopping or restarting a service with players online announces it and waits
+  (`--warn 0` skips that).
+- `key=value` arguments are parsed as JSON when they look like JSON (`minServices=2`, `static=true`,
+  `'groups=["lobby"]'`, `'restart={"mode":"always"}'`), otherwise as strings.
+
+```text
+craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1:8421)
+
+  status                                   all servers, host, network summary
+  server list | info <id>
+  server start|stop|restart <id> [--warn S] stop/restart warn players and wait S seconds (default from settings)
+  server cmd <id> "<command>"              Paper: RCON with output, Velocity: console
+  server console <id> "<command>"          type into the console (output goes to the log)
+  server logs <id> [--tail N] [--file F]   latest.log (or an archived log)
+  server props <id> [key]                  server.properties
+  server set-prop <id> key=value ...       change server.properties (restart needed)
+  server jvm <id> [--xms 512M] [--xmx 2G] [--flags "-XX:+UseG1GC ..."]
+  server priority <id> [--cpus 0,1] [--weight 400] [--memlow 10G]
+  server autostart <id> on|off
+  server update-check <id> | update <id>   Paper/Velocity build (Fill API, sha256, old jar kept)
+  server create --id ID --name N --version 26.3 --memory 2G [--port P] [--no-velocity] [--try] [--autostart] --eula
+  server remove <id> --confirm <id>        stops, unregisters, archives the directory
+  server register --id ID --type paper|velocity --dir PATH [--name N] [--role proxy|lobby|main|server] [--tmux S] [--port P] [--velocity-name N]
+  server unregister <id>                   only removes it from the panel (nothing on disk changes)
+  priority apply                           apply all CPU/RAM priorities (servers and extra tmux sessions)
+  file list <id> [path] | file get <id> <path> | file put <id> <path> <localfile>
+  player <id> <name> kick|ban|pardon|op|deop|whitelist-add|whitelist-remove [--reason R]
+  player <id> <name> gamemode <survival|creative|adventure|spectator>
+  whitelist <id> on|off
+  plugin list <id> | search <id> <query> | install <id> <modrinth-project> [--version V]
+  plugin enable|disable|remove|update <id> <jar> | updates <id> | upload <id> <file.jar>
+  world info <id> | gamerules <id> [--dim D] | gamerule <id> <rule> <value> [--dim D]
+  world border <id> <size> [--dim D] | time <id> <day|noon|night|N> | weather <id> <clear|rain|thunder>
+  world new <id> <name> [--seed S] [--type minecraft:normal] [--generator JSON] [--archive-old]
+  world switch <id> <name> | world archive <id> <name>          (server must be stopped)
+  module list | show <id> | status <id>              modules (plugins using the craftdeck SDK): settings, actions, status
+  module get <id> [--scope network|group:G|task:T|service:S]   stored values of a scope (default: network)
+  module set <id> key=value ... [--scope ...]          change settings (pushed live to the services)
+  module unset <id> key ... [--scope ...]              remove values (the next scope / default applies again)
+  module action <id> <action> [key=value ...] [--service S]   run an action (default: on every service with the module)
+  kv get <network|group|task|service> [--id ID] | kv set <scope> key=value [--id ID] | kv unset <scope> key [--id ID]
+  network                                             services, groups and players as the SDK sees them
+  events [--follow]                                   recent network events (service/player/plugin events)
+  send <player-uuid> <group:NAME|service:NAME>        send a player through the proxy
+  cloud status                                        nodes (RAM), tasks, services, recent manager events
+  cloud maintenance on|off                             network maintenance flag (enforced by a plugin, e.g. a maintenance module)
+  cloud node set <id> key=value ...                    e.g. ramBudgetMb=12000 portRange=[30000,30099]
+  cloud group list | create <name> [key=value ...] | set <name> key=value ... | delete <name>
+                                                       keys: templates=[..] jvmFlags=[..] properties={..} env={..} fallback maintenance restart={..}
+  cloud task list | show <name> | create <name> key=value ... [--eula] | set <name> key=value ... | delete <name>
+                                                       keys: type version memory groups=[..] templates=[..] static minServices maxServices
+                                                       autostart enabled startOrder maintenance properties={..} env={..} envFiles=[..]
+                                                       restart={"mode":"always|on-crash|never","delaySeconds":5,"maxRestarts":3,"windowMinutes":10,"inMaintenance":"restart|stay-down"}
+                                                       autoscale={"enabled":true,"playersPerService":20,"scaleUpAt":0.8} staticDir staticServiceId ...
+  cloud task launch <name> | stop-all <name>           one more service / stop all services of a task
+  cloud service list | start|stop|restart|delete <id> | copy <id> <group/name> [--include glob] [--exclude glob]
+  cloud template list | create <group/name> [--from-server ID | --from-template G/N] | delete <group/name>
+  cloud template ls <group/name> [path] | cat <group/name> <path> | put <group/name> <path> <local-file>
+  cloud template upload <group/name> <local-file> [--path P]          file into folder P
+  cloud template unzip <group/name> <file.zip> [--path P]             unpack a ZIP (zip-slip safe)
+  cloud template world <group/name> <world.zip> [--name world]       world upload with level.dat/version check
+  cloud template download <group/name> <out.zip> [--path P] | rm <group/name> <path> | mkdir <group/name> <path>
+  cloud template modrinth <group/name> <project> [--version ID] [--mc 26.3]
+  rules list | show <id> | enable|disable|run|delete <id>
+  rules add --name N (--at ISO | --cron "0 4 * * *") --action '{"type":"broadcast","message":"Hi"}' [--action ...] [--enabled] [--no-catch-up]
+                                           actions: command {server,command} | broadcast {message} | start|stop|restart {server}
+                                                    | module {module,action,params,service?} (e.g. {"type":"module","module":"my-plugin","action":"reload"})
+  audit [--limit N] [--q text]
+  jobs | job <id>
+  settings get | set key=value ... | password set (reads stdin) | password off | token rotate | panel-restart
+  api <GET|POST|PUT|DELETE> <path> [json]   raw API access, e.g. craftdeck api GET /servers/main
+  routes                                    list all API routes
+
+Global: --json (machine readable), --actor NAME (shown in the audit log), CRAFTDECK_URL, CRAFTDECK_TOKEN, CRAFTDECK_HOME
+```
+
+## Examples
+
+```sh
+# overview
+craftdeck status
+craftdeck cloud status
+craftdeck network
+
+# a dynamic task with autoscaling
+craftdeck cloud group create lobby fallback=true
+craftdeck cloud template create lobby/default --from-server mylobby
+craftdeck cloud task create Lobby type=paper version=26.3 memory=1G 'groups=["lobby"]' 'templates=["lobby/default"]' \
+  minServices=1 maxServices=4 'autoscale={"enabled":true,"playersPerService":25}' --eula
+craftdeck cloud task launch Lobby                       # one more service right now
+craftdeck cloud service restart lobby-2                 # dynamic: replaced by a fresh one
+
+# restart policies
+craftdeck cloud group set lobby 'restart={"mode":"always","delaySeconds":3}'
+craftdeck cloud task set Main 'restart={"mode":"on-crash","maxRestarts":3,"windowMinutes":10}'
+
+# plugin settings and actions (modules)
+craftdeck module list
+craftdeck module show bridge
+craftdeck module set bridge 'hub.commands=["hub","lobby"]'
+craftdeck module set my-plugin max-players=50 --scope task:Lobby
+craftdeck module unset my-plugin max-players --scope task:Lobby
+craftdeck module action my-plugin reload --service lobby-1
+
+# players
+craftdeck send <player-uuid> group:main
+
+# automation: a weekly restart and a module action at a fixed time
+craftdeck rules add --name "Weekly restart" --cron "0 5 * * 1" --action '{"type":"restart","server":"main"}' --enabled
+craftdeck rules add --name "Open the event" --at 2030-06-01T18:00:00Z --action '{"type":"module","module":"my-plugin","action":"open"}'
+```

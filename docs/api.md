@@ -1,0 +1,151 @@
+# HTTP API
+
+Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
+
+**Authentication**
+- Scripts and the CLI: `Authorization: Bearer <token>` with the token from `~/.craftdeck/api-token` (mode 600).
+  Optional headers: `x-craftdeck-client: cli`, `x-craftdeck-actor: <name>` (shown in the audit log).
+- Browsers: same-origin requests with the `x-craftdeck-csrf` header (value of the `craftdeck_csrf` cookie) and, if a
+  password is enabled, the session cookie from `POST /api/v1/auth/login`.
+- Services (bridge plugins): their own service token from `.craftdeck/service.json`; accepted only on `/api/v1/sdk/*`
+  (see [SDK](sdk.md) and the [trust model](concepts.md#trust-model)).
+
+**Conventions**
+- JSON in, JSON out. Errors: `{ "statusCode": 4xx/5xx, "statusMessage": "…" }`.
+- Long actions return a **job** (`{ id, state: "running", log: [] }`); poll `GET /api/v1/jobs/:id` until `state` is
+  `done` or `failed`.
+- Every changing request is written to the audit log.
+- Live data: `GET /api/v1/events?stream=1` (network events) and `GET /api/v1/servers/:id/console/stream` are
+  server-sent event streams.
+- `GET /api/v1/routes` returns this list.
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/api/v1/auth/status` | Is a password required, is this browser logged in? |
+| `POST` | `/api/v1/auth/login` | Log in with the panel password |
+| `POST` | `/api/v1/auth/logout` | Log out |
+| `GET` | `/api/v1/overview` | Status of all servers, host values, network summary |
+| `GET` | `/api/v1/host` | Host values (CPU, temperature, fan, RAM, disk; sensors only when available) |
+| `GET` | `/api/v1/jobs` | Recent background jobs |
+| `GET` | `/api/v1/jobs/:job` | One background job (state + log) |
+| `GET` | `/api/v1/audit` | Audit log (query: limit, before, q) |
+| `GET` | `/api/v1/routes` | This list of API routes |
+| `GET` | `/api/v1/settings/interfaces` | Network interfaces of this machine (to choose bind addresses): loopback, private LAN, Tailscale/CGNAT, public |
+| `GET` | `/api/v1/settings` | Panel settings (without secrets) |
+| `PUT` | `/api/v1/settings` | Change panel settings (bind/allowlist need a panel restart) |
+| `POST` | `/api/v1/settings/password` | Enable/change ({password}) or disable ({enabled:false}) the optional panel password |
+| `POST` | `/api/v1/settings/token` | Create a new API token for the CLI (the old one stops working) |
+| `POST` | `/api/v1/settings/restart-panel` | Restart the panel service (servers keep running) |
+| `PUT` | `/api/v1/settings/extra-priority` | Priorities of other tmux sessions (e.g. heavy programs that should get less CPU) |
+| `GET` | `/api/v1/servers` | All servers with status |
+| `GET` | `/api/v1/servers/:id` | One server with status, JVM and priority |
+| `POST` | `/api/v1/servers/:id/start` | Start (job) |
+| `POST` | `/api/v1/servers/:id/stop` | Stop; with players online: announce + wait (body: warnSeconds) (job) |
+| `POST` | `/api/v1/servers/:id/restart` | Restart; with players online: announce + wait (body: warnSeconds) (job) |
+| `POST` | `/api/v1/servers/:id/command` | Run a console command (Paper: RCON with output, Velocity: console) |
+| `GET` | `/api/v1/servers/:id/logs` | Log files (archive) |
+| `GET` | `/api/v1/servers/:id/logs/:name` | Content of a log file (gz is unpacked; query tail=N lines) |
+| `GET` | `/api/v1/servers/:id/console/stream` | Live console (server-sent events, follows logs/latest.log) |
+| `POST` | `/api/v1/servers/:id/players/:player/:action` | Player action: kick\|ban\|pardon\|op\|deop\|whitelist-add\|whitelist-remove\|gamemode (body: reason, mode) |
+| `GET` | `/api/v1/servers/:id/access` | Ops, whitelist, bans (from the JSON files) |
+| `POST` | `/api/v1/servers/:id/whitelist` | Whitelist on/off (body: enabled) |
+| `GET` | `/api/v1/servers/:id/properties` | server.properties as key/value + raw text |
+| `PUT` | `/api/v1/servers/:id/properties` | Change server.properties keys (body: {changes:{key:value}}) – restart needed |
+| `GET` | `/api/v1/servers/:id/files` | List a directory inside the server (query: path) |
+| `GET` | `/api/v1/servers/:id/file` | Read a text file (query: path) |
+| `PUT` | `/api/v1/servers/:id/file` | Write a text file (body: path, content, expectedMtime) – backup is made first |
+| `GET` | `/api/v1/servers/:id/download` | Download a file from the server directory (query: path) |
+| `PUT` | `/api/v1/servers/:id/jvm` | JVM settings in start.sh (body: xms, xmx, flags[]) – restart needed |
+| `PUT` | `/api/v1/servers/:id/priority` | CPU cores / weight / MemoryLow (body: cpus, weight, memoryLow) – applied immediately |
+| `POST` | `/api/v1/priority/apply` | Apply all CPU/RAM priorities (servers and extra tmux sessions) |
+| `PUT` | `/api/v1/servers/:id/settings` | Panel settings of a server (body: name, autostart, stopWarningSeconds) |
+| `GET` | `/api/v1/servers/:id/update` | Paper/Velocity build check (PaperMC Fill API) |
+| `POST` | `/api/v1/servers/:id/update` | Install the latest stable build of the same version (old jar kept) (job) |
+| `POST` | `/api/v1/servers/register` | Register an existing server directory (body: id, name, type paper\|velocity, role, dir, tmux, port, velocityName?) |
+| `DELETE` | `/api/v1/servers/:id/registry` | Unregister a server from the panel (files and process are not touched) |
+| `GET` | `/api/v1/wizard/options` | Data for the new-server wizard (versions, free ports) |
+| `POST` | `/api/v1/servers` | Create a new Paper server (wizard) (job) |
+| `DELETE` | `/api/v1/servers/:id` | Remove a server: stop, unregister, archive the directory (body: confirm = id) (job) |
+| `GET` | `/api/v1/servers/:id/plugins` | Installed plugins (enabled + plugins-disabled) |
+| `POST` | `/api/v1/servers/:id/plugins/:file/enable` | Enable a plugin (move from plugins-disabled) – restart needed |
+| `POST` | `/api/v1/servers/:id/plugins/:file/disable` | Disable a plugin (move to plugins-disabled) – restart needed |
+| `DELETE` | `/api/v1/servers/:id/plugins/:file` | Remove a plugin jar (moved to ~/.craftdeck/backups/plugins) |
+| `POST` | `/api/v1/servers/:id/plugins/upload` | Upload a plugin jar (multipart field "file") |
+| `GET` | `/api/v1/servers/:id/modrinth/search` | Search Modrinth for fitting plugins (query: q, offset) |
+| `GET` | `/api/v1/servers/:id/modrinth/:project/versions` | Fitting versions of a Modrinth project |
+| `POST` | `/api/v1/servers/:id/modrinth/install` | Install from Modrinth incl. required dependencies (body: project, version?) (job) |
+| `GET` | `/api/v1/servers/:id/plugins-updates` | Update check of installed jars against Modrinth (sha512) |
+| `POST` | `/api/v1/servers/:id/plugins/:file/update` | Update a jar to the latest fitting Modrinth version (job) |
+| `GET` | `/api/v1/servers/:id/worlds` | Worlds and dimensions (size) |
+| `GET` | `/api/v1/servers/:id/worlds/gamerules` | Gamerules of a dimension (query: dim) via RCON |
+| `PUT` | `/api/v1/servers/:id/worlds/gamerule` | Set a gamerule (body: dim, rule, value) |
+| `GET` | `/api/v1/servers/:id/worlds/border` | World border of a dimension (query: dim) |
+| `PUT` | `/api/v1/servers/:id/worlds/border` | Set the world border (body: dim, size, centerX?, centerZ?) |
+| `POST` | `/api/v1/servers/:id/worlds/time-weather` | Set time and/or weather (body: dim, time, weather) |
+| `POST` | `/api/v1/servers/:id/worlds/new` | New world (server stopped): body name, seed, type, generatorSettings, archiveOld |
+| `POST` | `/api/v1/servers/:id/worlds/switch` | Switch level-name to an existing world (server stopped): body name |
+| `POST` | `/api/v1/servers/:id/worlds/archive` | Archive a world folder (server stopped; moved to world-archive/, never deleted): body name |
+| `GET` | `/api/v1/automation` | All rules with next run, last result, missed state |
+| `POST` | `/api/v1/automation` | Create a rule (body: name, enabled, trigger, actions, catchUp) |
+| `PUT` | `/api/v1/automation/:rule` | Update a rule |
+| `POST` | `/api/v1/automation/:rule/enable` | Enable a rule |
+| `POST` | `/api/v1/automation/:rule/disable` | Disable a rule |
+| `POST` | `/api/v1/automation/:rule/run` | Run a rule now (job) |
+| `DELETE` | `/api/v1/automation/:rule` | Delete a rule |
+| `GET` | `/api/v1/cloud` | Cloud overview: nodes (RAM use), groups, tasks, services with state and players, recent events |
+| `PUT` | `/api/v1/cloud/maintenance` | Network maintenance flag on/off (body: enabled) – pushed to all services; enforced by a plugin (e.g. a maintenance module) |
+| `GET` | `/api/v1/cloud/nodes` | Nodes with RAM budget and use |
+| `PUT` | `/api/v1/cloud/nodes/:id` | Change a node (body: name, address, ramBudgetMb, portRange, rconPortRange, maxServices, servicesDir) |
+| `GET` | `/api/v1/cloud/groups` | Groups |
+| `POST` | `/api/v1/cloud/groups` | Create a group (body: name, templates, jvmFlags, properties, fallback, maintenance, env, restart) |
+| `PUT` | `/api/v1/cloud/groups/:name` | Change a group (same fields as create) |
+| `DELETE` | `/api/v1/cloud/groups/:name` | Delete a group (not used by a task) |
+| `GET` | `/api/v1/cloud/tasks` | Tasks |
+| `GET` | `/api/v1/cloud/tasks/:name` | One task with its services |
+| `POST` | `/api/v1/cloud/tasks` | Create a task (body: TaskEntry fields; Paper tasks need eula: true) |
+| `PUT` | `/api/v1/cloud/tasks/:name` | Change a task (fields of TaskEntry; applies to new services and on the next start) |
+| `DELETE` | `/api/v1/cloud/tasks/:name` | Delete a task (its dynamic services must be gone; static servers stay as plain servers) |
+| `POST` | `/api/v1/cloud/tasks/:name/launch` | Start one more service of the task (job) – within maxServices and the RAM budget |
+| `POST` | `/api/v1/cloud/tasks/:name/stop-all` | Stop all services of the task (job; dynamic ones are deleted; minServices is still enforced unless you set it to 0) |
+| `GET` | `/api/v1/cloud/services` | Services with state |
+| `POST` | `/api/v1/cloud/services/:id/start` | Start a service (job) |
+| `POST` | `/api/v1/cloud/services/:id/stop` | Stop a service (job; dynamic services are deleted afterwards; body: warnSeconds) |
+| `POST` | `/api/v1/cloud/services/:id/restart` | Restart a service (job; a dynamic service is replaced by a fresh one) |
+| `POST` | `/api/v1/cloud/services/:id/delete` | Delete a stopped service (dynamic: folder removed, static: folder archived) (job) |
+| `POST` | `/api/v1/cloud/services/:id/copy-to-template` | Copy a service into a template (body: template, includes[], excludes[]) (job) |
+| `GET` | `/api/v1/cloud/templates` | Templates with size and use |
+| `POST` | `/api/v1/cloud/templates` | Create a template (body: template "group/name", from: {serverId} \| {template}) – copies are cleaned of secrets |
+| `DELETE` | `/api/v1/cloud/templates/:group/:name` | Delete a template (moved to ~/.craftdeck/archive/templates) |
+| `GET` | `/api/v1/cloud/templates/:group/:name/files` | List a folder of a template (query: path) |
+| `GET` | `/api/v1/cloud/templates/:group/:name/file` | Read a text file of a template (query: path) |
+| `PUT` | `/api/v1/cloud/templates/:group/:name/file` | Write a text file of a template (body: path, content, expectedMtime) – backup first |
+| `POST` | `/api/v1/cloud/templates/:group/:name/mkdir` | Create a folder in a template (body: path) |
+| `POST` | `/api/v1/cloud/templates/:group/:name/delete` | Delete a file or folder of a template (body: path) – moved to the template backups |
+| `POST` | `/api/v1/cloud/templates/:group/:name/rename` | Rename/move inside a template (body: from, to) |
+| `PUT` | `/api/v1/cloud/templates/:group/:name/upload` | Upload into a template: raw body; query mode=file\|extract\|world, path, name |
+| `GET` | `/api/v1/cloud/templates/:group/:name/download` | Download a template (or query path) as ZIP |
+| `POST` | `/api/v1/cloud/templates/:group/:name/modrinth` | Install a Modrinth plugin into a template (body: project, version?) (job) |
+| `GET` | `/api/v1/cloud/templates/:group/:name/world-check` | Check the worlds of a template (level.dat, version, layout) |
+| `POST` | `/api/v1/sdk/hello` | SDK: a service connects (body: platform, modules[]) – returns its identity, network, kv and settings |
+| `GET` | `/api/v1/sdk/stream` | SDK: event stream for a service (network, settings, action, kv, event, channel, send) |
+| `POST` | `/api/v1/sdk/module` | SDK: register/update a module (settings schema, actions) – returns its current values |
+| `POST` | `/api/v1/sdk/status` | SDK: status of the service and its modules |
+| `POST` | `/api/v1/sdk/actions/:request` | SDK: result of an action |
+| `POST` | `/api/v1/sdk/kv` | SDK: set a key-value entry (body: scope, scopeId, key, value) – only scopes of the service |
+| `POST` | `/api/v1/sdk/event` | SDK: report an event (player.join/switch/quit from the proxy, or a plugin event) |
+| `POST` | `/api/v1/sdk/channel` | SDK: publish a channel message (body: channel, data) |
+| `POST` | `/api/v1/sdk/subscribe` | SDK: listen to a channel (body: channel) |
+| `POST` | `/api/v1/sdk/send` | SDK: send a player to group:NAME or service:NAME (body: uuid, target) |
+| `POST` | `/api/v1/sdk/setting` | SDK: change one module setting from the game (body: module, scope, key, value) |
+| `POST` | `/api/v1/sdk/bye` | SDK: the service shuts down |
+| `GET` | `/api/v1/modules` | Modules reported by connected services (settings, actions, status) |
+| `GET` | `/api/v1/modules/:id` | A module: descriptor (schema, actions), stored values per scope, status per service |
+| `GET` | `/api/v1/modules/:id/resolved/:service` | Values a service gets for a module (all scopes merged) |
+| `PUT` | `/api/v1/modules/:id/settings` | Set module settings (body: scope network\|group\|task\|service, scopeId, values {key: value\|null}) – pushed live |
+| `POST` | `/api/v1/modules/:id/actions/:action` | Run a module action (body: params, service?) – on one or all services that run it |
+| `GET` | `/api/v1/modules/:id/status` | Status of a module per service |
+| `GET` | `/api/v1/kv/:scope` | Key-value entries of a scope (query: id) |
+| `PUT` | `/api/v1/kv/:scope` | Set a key-value entry (body: id, key, value; null removes) |
+| `GET` | `/api/v1/cloud/network` | Network view: services, groups, players (as the SDK sees it) |
+| `GET` | `/api/v1/events` | Recent network events (query: since) – or a live stream with ?stream=1 (server-sent events) |
+| `POST` | `/api/v1/players/:uuid/send` | Send a player to group:NAME or service:NAME (body: target) |

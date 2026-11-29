@@ -1,0 +1,74 @@
+# Security model
+
+craftdeck controls game servers – whoever can use it can run console commands. It is built for a private network
+(your LAN and/or a VPN such as Tailscale) and is **not meant to be exposed to the internet**.
+
+## Network
+
+- **Bind addresses:** the panel only listens on the addresses in `panel.bind` (IPs or interface names such as
+  `wlan0`, `eth0`, `tailscale0`; interfaces that come up later are picked up within 15 s). Never use `0.0.0.0` on a
+  machine with a public address or port forwarding.
+- **IP allowlist:** a second check on every request (`panel.allowlist`, CIDR). Default: loopback, the private ranges
+  (10/8, 172.16/12, 192.168/16), the carrier-grade NAT range used by Tailscale (100.64/10), IPv6 ULA and link-local.
+- **Host header check:** requests must use a known host (bind IPs, local addresses, `allowedHosts`) – this blocks DNS
+  rebinding attacks from websites you visit.
+- Do not route the panel through game tunnels (e.g. playit.gg) or public reverse proxies.
+
+## Requests
+
+- **CSRF:** every API request from a browser must carry the `x-craftdeck-csrf` header matching the `craftdeck_csrf`
+  cookie (double submit, `SameSite=Strict`). Cross-site pages can neither read the cookie nor send the header. Only
+  read-only endpoints that EventSource/links must open (console stream, download) are exempt. Requests with an
+  `Origin` header from another host are rejected.
+- **Optional password:** off by default (access is limited by the network rules above). When enabled, the password is
+  stored as a bcrypt hash (cost 12) in `~/.craftdeck/config.json`; logins create an HttpOnly, `SameSite=Strict`
+  session cookie; 5 wrong attempts per minute and IP are throttled.
+- **API token:** the CLI uses `Authorization: Bearer <token>` from `~/.craftdeck/api-token` (mode 600). Rotating it in
+  the settings invalidates the old one.
+- **Service tokens:** every service gets its own random token in `.craftdeck/service.json` (mode 600) on every start;
+  the node only stores its sha256 hash. Service tokens are accepted on `/api/v1/sdk/*` only – a service can never
+  call the admin API. What a service may do there is described in the [trust model](concepts.md#trust-model).
+- **Module ownership:** a module id is bound to the task that registered it first (stored on the node). Services of
+  other tasks cannot take it over; an admin has to add their task as a provider.
+- **Security headers:** `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, same-origin COOP/CORP.
+
+## What the panel may touch
+
+- **Files:** only inside registered server directories, resolved with `realpath` (no `..`, no symlinks pointing
+  outside), only text/config files, max 2 MB. Every write makes a backup in `~/.craftdeck/backups/files/…` first.
+  `forwarding.secret`, `*.env` files and `.craftdeck/service.json` cannot be read or downloaded through the panel.
+- **Templates** never contain secrets: copying a server into a template skips `*.env`, `forwarding.secret` and
+  `.craftdeck/`, uploads with such names are refused, and ZIP/world uploads are unpacked zip-slip safe with size and
+  entry limits.
+- **No shell:** the console sends Minecraft commands to the server (tmux `send-keys -l`, literal text) or to RCON.
+  Line breaks are rejected, so one request is always one command.
+- **Inputs that become commands** (player names, gamerules, world names, JVM flags, task/group/template names,
+  module settings) are validated with strict patterns or against the module's settings schema.
+- **Downloads** (Paper/Velocity jars, Modrinth plugins – also into templates) only from `fill-data.papermc.io` and
+  `cdn.modrinth.com`, with mandatory hash verification (sha256 / sha512) before the file is moved into place. The
+  shared jar cache is only filled with verified files. The User-Agent contains no personal data.
+- **Destructive actions** never delete your data: removed servers, templates, worlds and plugins are moved to
+  `~/.craftdeck/archive`, `world-archive/` or `~/.craftdeck/backups`. Only dynamic services (fresh copies of their
+  templates) are deleted when they stop – use deployments to keep files from them.
+
+## Game servers
+
+- Backend servers bind to `127.0.0.1` and require Velocity's modern-forwarding secret; the secret lives in
+  `forwarding.secret` (mode 600) and reaches Paper through `PAPER_VELOCITY_SECRET` (Paper copies it into
+  `paper-global.yml`, keep that file at mode 600 – the generated `start.sh` does).
+- RCON only listens on `127.0.0.1`; its password stays in `server.properties` (mode 600).
+- Services of dynamic tasks get a fresh random RCON password per service (in their `server.properties`, mode 600).
+- The bridge's plugin channel `craftdeck:bridge` is only used between backend and proxy; messages sent by clients on
+  it are dropped by the proxy.
+- Credentials your plugins need (databases …) belong into environment files referenced by a task's `envFiles`
+  (mode 600, sourced by `start.sh`), never into templates, settings or the key-value store.
+
+## Processes
+
+- The panel runs as your user (systemd user service, `NoNewPrivileges`, 400 MB memory limit).
+- Servers run in tmux sessions outside the panel's cgroup (`systemd-run --scope`), so restarting or crashing the panel
+  never stops a server. Heavy one-off work (Paperclip patching) also runs in its own scope.
+
+## Reporting
+
+Please report vulnerabilities privately through GitHub's security advisories of this repository.
