@@ -2,7 +2,7 @@
 # End-to-end test of craftdeck's self-update on a TEST instance (own program folder, own network folder, own systemd
 # user service, own port, own scratch git repository) – it never touches another installation.
 #
-#   test/update-test.sh <step> ...      steps: setup source bridges broken crash ui rollback release cleanup
+#   test/update-test.sh <step> ...      steps: setup source bridges broken crash ui rollback release branch cleanup
 #
 # Env: UTEST_BASE (default /var/tmp/craftdeck-update-test), UTEST_PORT (8423), UTEST_SERVICE (craftdeck-utest),
 #      UTEST_PORTS (30400) first game port of the test node, SEED_JARS (folder with paper-<v>-<build>.jar to copy
@@ -145,6 +145,18 @@ step_release() {
   check "release $v is running" test "$(vid)" = "$v"
   check "the service kept running" test "$(lobby_pid)" = "$pid"
   tmux kill-session -t "=$SVC-gh" 2>/dev/null
+}
+
+step_branch() {
+  # the scratch repository plays the remote: the panel mirrors it (bare clone) and builds the branch head
+  echo "- update test G (branch)" >> "$SRC/CHANGELOG.md"
+  local g; g="$(commit "test: update G (branch channel)")"
+  cdu update set "repoUrl=$SRC" >/dev/null
+  cdu update channel branch --repo test/craftdeck --branch main >/dev/null
+  check "branch update offered" bash -c "$(declare -f cdu); cdu update check --json | grep -q '\"id\": \"$(pkgver)+$g\"'"
+  cdt 900 update apply | tail -n 2
+  check "branch build $(pkgver)+$g is running" test "$(vid)" = "$(pkgver)+$g"
+  check "the mirror is inside the program folder" test -d "$PREFIX/build/mirror.git"
 }
 
 step_cleanup() {

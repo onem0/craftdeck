@@ -254,12 +254,18 @@ async function buildFromGit (c: UpdateConfig, u: AvailableUpdate, root: string, 
   jobLog(job, 'building (SDK, bridges, panel) – this takes a few minutes …')
   let repo = ''
   try { repo = repoOf(c) } catch {}
-  await runBuild('bash', ['scripts/release.sh'], {
-    cwd: work,
-    env: { CRAFTDECK_BUILD_ID: u.id, CRAFTDECK_BUILD_COMMIT: u.commit!, CRAFTDECK_BUILD_REPO: repo, CRAFTDECK_RELEASE_OUT: out, CRAFTDECK_BUILD_CACHE: join(root, 'build', 'cache'), ...javaDeps() },
-    timeout: 45 * 60000
-  }, job)
-  rmSync(work, { recursive: true, force: true })
+  try {
+    await runBuild('bash', ['scripts/release.sh'], {
+      cwd: work,
+      env: { CRAFTDECK_BUILD_ID: u.id, CRAFTDECK_BUILD_COMMIT: u.commit!, CRAFTDECK_BUILD_REPO: repo, CRAFTDECK_RELEASE_OUT: out, CRAFTDECK_BUILD_CACHE: join(root, 'build', 'cache'), ...javaDeps() },
+      timeout: 45 * 60000
+    }, job)
+  } catch (e) {
+    rmSync(out, { recursive: true, force: true })
+    throw e
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
   return { tarball: join(out, `craftdeck-${u.id}.tar.gz`), sums: join(out, 'SHA256SUMS') }
 }
 
@@ -393,6 +399,7 @@ export function applyUpdate (who: Actor, target?: string): Job {
   if (busy) throw createError({ statusCode: 409, statusMessage: 'an update is already running' })
   const root = managedRoot()
   const job = startJob('update.apply', target || null, who, async (job) => {
+    const cleanup: string[] = []
     try {
       const from = currentId(root) || buildInfo().id
       let id = target || ''
@@ -413,6 +420,7 @@ export function applyUpdate (who: Actor, target?: string): Job {
         if (u!.channel === 'release') {
           const dl = join(root, 'downloads', id)
           rmSync(dl, { recursive: true, force: true })
+          cleanup.push(dl)
           const base = new URL(cfg().apiBase || GITHUB_API)
           const hosts = [...ASSET_HOSTS, base.host]
           jobLog(job, `downloading ${u!.asset!.name} …`)
@@ -433,6 +441,7 @@ export function applyUpdate (who: Actor, target?: string): Job {
       if (cfg().skip && cfg().skip === id) updateConfig(c => { c.updates.skip = null })
       return { from, to: id, ...restartInto(id, from, snapshot, job, who) }
     } finally {
+      for (const d of cleanup) rmSync(d, { recursive: true, force: true })
       busy = null
     }
   })
