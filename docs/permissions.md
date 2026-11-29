@@ -21,7 +21,7 @@ get them when they are created. Restart the proxy first (the panel talks to Luck
 | type | `postgresql` | `postgresql`, `mysql` or `mariadb` |
 | address | `127.0.0.1:5432` | `host:port` of the database |
 | database / user | `luckperms` / `luckperms` | |
-| password file | `secrets/permissions.env` | a `KEY=value` file (mode 600) with `LUCKPERMS_DATA_PASSWORD` – the password never goes into `config.json` |
+| password file | `secrets/permissions.env` | a `KEY=value` file (mode 600) with `LUCKPERMS_DATA_PASSWORD` – the password never goes into `config.json`; the file must be inside the `secrets/` folder of the network (no symlinks) |
 | messaging | `pluginmsg` | `pluginmsg` (through the proxy), `sql` or `none` |
 | sync | `2` minutes | how often LuckPerms re-reads everything (`-1` = off) |
 

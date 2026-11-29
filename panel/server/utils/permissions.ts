@@ -5,8 +5,8 @@
 //   The database password stays in a mode-600 file in secrets/ that .craftdeck/env sources.
 // - Reading and changing groups, users and nodes goes through the LuckPerms API on the proxy (bridge "perms.*").
 import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
 export interface PluginJar { version: string; versionId: string; file: string; url: string; sha512: string }
 export interface PermissionsConfig {
@@ -208,7 +208,7 @@ export function validatePermissions (b: any): PermissionsConfig {
   }
   if (st.credentialsFile !== undefined) {
     const f = String(st.credentialsFile)
-    if (!/^[\w./-]{1,200}$/.test(f) || f.includes('..')) throw createError({ statusCode: 400, statusMessage: 'storage.credentialsFile: a path inside the network folder, e.g. secrets/permissions.env' })
+    if (!/^secrets\/[\w.-]+(\/[\w.-]+)*$/.test(f) || f.length > 200 || f.split('/').some(x => x === '..' || x === '.')) throw createError({ statusCode: 400, statusMessage: 'storage.credentialsFile: a file in the secrets/ folder of the network, e.g. secrets/permissions.env' })
     c.storage.credentialsFile = f
   }
   if (b.messaging !== undefined) { if (!['pluginmsg', 'sql', 'none'].includes(b.messaging)) throw createError({ statusCode: 400, statusMessage: 'messaging: pluginmsg|sql|none' }); c.messaging = b.messaging }
@@ -220,11 +220,19 @@ export function validatePermissions (b: any): PermissionsConfig {
 export function setStoragePassword (password: string): void {
   if (!password || password.length > 200 || /[\r\n]/.test(password)) throw createError({ statusCode: 400, statusMessage: 'password' })
   const f = credentialsPath()
-  mkdirSync(join(f, '..'), { recursive: true, mode: 0o700 })
+  // only ever write inside <network>/secrets/ – also if config.json was edited by hand – and never through a symlink
+  const secrets = join(CRAFTDECK_HOME, 'secrets')
+  mkdirSync(secrets, { recursive: true, mode: 0o700 })
+  if (!resolve(f).startsWith(resolve(secrets) + sep)) throw createError({ statusCode: 400, statusMessage: 'the password file must be inside the secrets/ folder of the network' })
+  mkdirSync(dirname(f), { recursive: true, mode: 0o700 })
+  const root = realpathSync(secrets)
+  if (!(realpathSync(dirname(f)) + sep).startsWith(root + sep)) throw createError({ statusCode: 400, statusMessage: 'the password file must be inside the secrets/ folder of the network' })
+  for (const x of [f, f + '.tmp']) { try { if (lstatSync(x).isSymbolicLink()) throw createError({ statusCode: 400, statusMessage: 'the password file must not be a symlink' }) } catch (e: any) { if (e?.statusCode) throw e } }
+  rmSync(f + '.tmp', { force: true })
   let lines: string[] = []
   try { lines = readFileSync(f, 'utf8').split('\n').filter(l => l && !l.startsWith('LUCKPERMS_DATA_PASSWORD=')) } catch {}
   lines.push(`LUCKPERMS_DATA_PASSWORD=${q(password)}`)
-  writeFileSync(f + '.tmp', lines.join('\n') + '\n', { mode: 0o600 })
+  writeFileSync(f + '.tmp', lines.join('\n') + '\n', { mode: 0o600, flag: 'wx' })
   renameSync(f + '.tmp', f)
   chmodSync(f, 0o600)
 }
