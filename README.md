@@ -68,9 +68,10 @@ reload.
   Works on phones, dark mode.
 - **MCP server** – AI assistants (Claude, IDEs, your own bots) connect to `/mcp` with a token. Every tool is its own
   permission – e.g. *add to whitelist* without *remove from whitelist* – limited to servers, tasks, modules or
-  LuckPerms groups and by limits on each call: *only the gamerule `keep_inventory`*, *never kick the owners*, *a
-  reason is required*, *only temporary VIP groups*, *only `say …` commands*, *only these files*. Tokens expire, can
-  be disabled, and every call and refusal is in the audit log. Off by default ([docs/mcp.md](docs/mcp.md)).
+  LuckPerms groups and by limits on each call: *only the gamerule `keep_inventory`*, *only the module setting
+  `motd.*` on the lobby*, *never kick the owners*, *a reason is required*, *only temporary VIP groups*, *only
+  `say …` commands*, *only these files*. Tokens expire, can be disabled, and every call and refusal is in the audit
+  log. Off by default ([docs/mcp.md](docs/mcp.md)).
 - **CLI and API** – everything the panel does, scriptable (`craftdeck help`, [docs/cli.md](docs/cli.md),
   [docs/api.md](docs/api.md)).
 - **Safe by default** – binds to 127.0.0.1 unless you choose interfaces (LAN, Tailscale), IP allowlist, Host header

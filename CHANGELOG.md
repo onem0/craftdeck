@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] – 2026-12-01
+
+### Added
+- **Module settings through MCP in detail** (docs/mcp.md#module-settings): the limit `keys` of `module.settings` takes
+  `key=value` (only that value, e.g. `maintenance.enabled=false`) and `module/key` (only in that module, e.g.
+  `shop/prices.*`, `bridge/motd.*`); `scopes` takes concrete scopes (`group:lobby`, `task:Lobby`,
+  `service:lobby-*`) besides `network`/`group`/`task`/`service`. `null` resets a value (`*=null` = only resets).
+- `get_module` shows, with `service`, the values that service gets (all scopes merged); `set_module_settings`
+  answers with the scope and the changed keys.
+- Module actions: limits `params` (every parameter must match, e.g. `amount=?`) and `services` (only on these
+  services; the call must name one).
+- The token editor suggests the setting keys of the known modules, concrete scopes, services and LuckPerms contexts.
+
+### Changed
+- Existing limits keep their meaning (`keys` without `=` or `/` = any value in any module; `scopes` like `task` =
+  every task) – no migration needed.
+
 ## [0.7.0] – 2026-12-01
 
 ### Added

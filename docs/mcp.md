@@ -4,7 +4,8 @@ craftdeck has a built-in **MCP server** (Model Context Protocol) at `/mcp`. AI a
 (Claude Code, Claude Desktop, IDEs, your own bots) connect to it with a **token** and can then look at the network
 and act on it – but only with the tools that token was given. Every tool is its own permission, most of them can be
 limited to certain servers, tasks, modules … and by limits on what each call does – e.g. *only the gamerule
-`keep_inventory`*, *never kick the owners*, *only temporary VIP groups*, *only `say …` commands*.
+`keep_inventory`*, *only the module setting `motd.*`*, *never kick the owners*, *only temporary VIP groups*,
+*only `say …` commands*.
 
 It is **off** by default. Switch it on in the panel (**MCP**) or with `craftdeck mcp on`.
 
@@ -57,7 +58,7 @@ Each permission enables one or a few tools. The panel shows the risk of each one
 | `world.weather` | `set_weather` | servers | `weathers`, `dimensions` |
 | `world.border` | `set_world_border` | servers | `maxSize`, `minSize`, `dimensions` |
 | `module.read` | `list_modules`, `get_module` | module ids | – |
-| `module.action` | `run_module_action` | `module/action` or a module id | – |
+| `module.action` | `run_module_action` | `module/action` or a module id | `params`, `services` |
 | `module.settings` ⚠ | `set_module_settings` | module ids | `keys`, `scopes` |
 | `automation.read` | `list_automation_rules` | – | – |
 | `automation.run` ⚠ | `run_automation_rule` | rule ids or names | – |
@@ -101,7 +102,9 @@ A list of names; `*` and `?` work as wildcards.
 | `minWarnSeconds` | number | stop/restart with at least this warning for online players (shorter is refused; without a value in the call this one is used) |
 | `onlyWhenEmpty` | yes/no | stop/restart only while nobody is online |
 | `minServices` / `maxServices` | range | the new value must lie in `min..max` |
-| `keys` / `scopes` | patterns / names | module settings: every key of a change must match; only on these scopes (`network`, `group`, `task`, `service`) |
+| `keys` | patterns | module settings: `key` = any value, `key=value` = only that value, `module/key[=value]` = only in that module; every key of a change must match (see below) |
+| `scopes` | patterns | module settings only on these scopes: `network`, `group` (every group), `group:lobby`, `task:Lobby`, `service:lobby-*` |
+| `params` / `services` | patterns | module actions: every parameter must match (`amount=?`, `reason`); only on these services (the call must name one) |
 | `contexts` | patterns | LuckPerms server contexts; `global` = without one |
 | `maxDurationSeconds` | number | LuckPerms: only temporary, at most this long (permanent is refused) |
 | `nodes` / `values` | patterns / names | LuckPerms nodes the token may set (`essentials.fly`, `essentials.home*`); only `true` or `false` |
@@ -125,6 +128,26 @@ Patterns match the whole value, case does not matter, `*` is any text and `?` on
 - A refusal names the limit and what is allowed, e.g. `"advance_time=true" is not allowed – only these gamerules:
   keep_inventory | advance_time=false`, so an assistant can correct itself.
 
+### Module settings
+
+Plugins that use the craftdeck SDK declare their settings (keys, types, ranges, choices); the panel shows them under
+**Modules**, and a token with `module.settings` can change them – for the whole network, a group, a task or one
+service (the more specific scope wins: service > task > group > network). `null` removes a value at a scope, so the
+next one applies again. The module's schema still checks every value (types, minimum/maximum, choices), and the
+change is pushed live to the services.
+
+How far a token may go is up to you:
+
+| Token may … | Targets | `keys` | `scopes` |
+|---|---|---|---|
+| change the server list texts of the proxy | `bridge` | `motd.*` | `network` |
+| only end the maintenance of a plugin | `my-plugin` | `maintenance.enabled=false` | |
+| set prices in the shop and the MOTD of the lobby | `shop`, `bridge` | `shop/prices.*`, `bridge/motd.*` | `network`, `task:Lobby` |
+| only reset settings of one service | | `*=null` | `service:lobby-1` |
+
+`get_module` shows the settings with their types and the values stored per scope; with `service` also what that
+service gets. In the panel the token editor suggests the setting keys of the modules the network knows.
+
 ### Examples
 
 | Token | Permissions |
@@ -135,6 +158,7 @@ Patterns match the whole value, case does not matter, `*` is any text and `?` on
 | A VIP shop bot | `lp.user.group.add` → `vip` with `maxDurationSeconds` 2592000 (30 days); `lp.user.node.set` with `nodes`: `essentials.fly`, `contexts`: `lobby` |
 | An ops assistant | `overview.read`, `cloud.read`, `server.restart` → `lobby-*` with `onlyWhenEmpty`, `cloud.scale` → `Lobby` with `maxServices` `1..4` |
 | Announcements | `network.broadcast` with `messages`: `[Event] *`, `maxLength` 120 |
+| Shop helper | `module.settings` → `shop` with `keys`: `prices.*`; `module.action` → `shop/reward` with `params`: `amount=?`, `services`: `lobby-*` |
 | Config help (read only) | `files.read` → `main` with `paths`: `server.properties`, `plugins/LuckPerms`, `config/*.yml` |
 
 ### Updating from 0.6
