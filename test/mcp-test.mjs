@@ -160,6 +160,59 @@ try {
   }
   check('nothing else for the command token', JSON.stringify(await tools(cmd.secret)) === JSON.stringify(['get_my_permissions', 'run_command']))
 
+  // ---- limits on the arguments of a call
+  const limited = await token('mcp-test-limits', {
+    'world.gamerule': { targets: [SERVER], limits: { changes: ['keep_inventory', 'advance_time=false'], dimensions: ['minecraft:overworld'] } },
+    'world.time': { targets: [SERVER], limits: { times: ['day', 'noon'] } },
+    'world.weather': { targets: [SERVER], limits: { weathers: ['clear'] } },
+    'world.border': { targets: [SERVER], limits: { maxSize: 1000 } },
+    'player.kick': { targets: [SERVER], limits: { protectedPlayers: ['Owner*'], reasonRequired: true } },
+    'player.gamemode': { targets: [SERVER], limits: { modes: ['adventure'] } },
+    'player.message': { targets: [SERVER], limits: { maxLength: 20 } },
+    'server.restart': { targets: [SERVER], limits: { minWarnSeconds: 30 } },
+    'network.broadcast': { limits: { messages: ['[mcp-test] *'] } },
+    'module.settings': { limits: { keys: ['motd.*'] } },
+    'lp.user.group.add': { targets: ['vip'], limits: { contexts: ['lobby'], maxDurationSeconds: 86400 } },
+    'lp.user.node.set': { limits: { nodes: ['essentials.fly'] } },
+    'plugins.read': { targets: [SERVER] }
+  })
+  const refused = async (name, tool, args) => { const r = await call(limited.secret, tool, args); check(`${name} is refused`, r.isError && /Not allowed/.test(r.text), r.text || JSON.stringify(r)) }
+  const passes = async (name, tool, args) => { const r = await call(limited.secret, tool, args); check(`${name} passes`, !/Not allowed/.test(r.text || '') && !r.protocolError, r.text || JSON.stringify(r)); return r }
+  const lim = (await call(limited.secret, 'get_my_permissions')).json?.permissions?.find(p => p.permission === 'world.gamerule')?.limits
+  check('get_my_permissions shows the limits', lim?.changes?.value?.join() === 'keep_inventory,advance_time=false', JSON.stringify(lim))
+  const kept = await passes('gamerule keep_inventory=true', 'set_gamerule', { server: SERVER, rule: 'keep_inventory', value: 'true' })
+  check('gamerule really set', /keep_inventory|Gamerule|now set/i.test(kept.text), kept.text)
+  await passes('gamerule keep_inventory=false (any value)', 'set_gamerule', { server: SERVER, rule: 'keep_inventory', value: 'false' })
+  await passes('gamerule advance_time=false (that value)', 'set_gamerule', { server: SERVER, rule: 'advance_time', value: 'false' })
+  await refused('gamerule advance_time=true (other value)', 'set_gamerule', { server: SERVER, rule: 'advance_time', value: 'true' })
+  await refused('gamerule mob_griefing (other rule)', 'set_gamerule', { server: SERVER, rule: 'mob_griefing', value: 'false' })
+  await refused('gamerule in the End (other dimension)', 'set_gamerule', { server: SERVER, rule: 'keep_inventory', value: 'true', dimension: 'minecraft:the_end' })
+  await passes('time day', 'set_time', { server: SERVER, time: 'day' })
+  await refused('time night', 'set_time', { server: SERVER, time: 'night' })
+  await passes('weather clear', 'set_weather', { server: SERVER, weather: 'clear' })
+  await refused('weather rain', 'set_weather', { server: SERVER, weather: 'rain' })
+  await passes('world border 800', 'set_world_border', { server: SERVER, size: 800 })
+  await refused('world border 5000 (max 1000)', 'set_world_border', { server: SERVER, size: 5000 })
+  await refused('kick a protected player', 'kick_player', { server: SERVER, player: 'Owner1', reason: 'x' })
+  await refused('kick without a reason', 'kick_player', { server: SERVER, player: PLAYER })
+  await passes('kick with a reason', 'kick_player', { server: SERVER, player: PLAYER, reason: 'test' })
+  await refused('game mode creative', 'set_gamemode', { server: SERVER, player: PLAYER, mode: 'creative' })
+  await passes('game mode adventure', 'set_gamemode', { server: SERVER, player: PLAYER, mode: 'adventure' })
+  await refused('message longer than 20', 'message_player', { server: SERVER, player: PLAYER, message: 'x'.repeat(21) })
+  await passes('short message', 'message_player', { server: SERVER, player: PLAYER, message: 'hi' })
+  await refused('restart with 0 s warning (min 30)', 'restart_server', { server: SERVER, warnSeconds: 0 })
+  await passes('broadcast "[mcp-test] …"', 'broadcast_message', { message: '[mcp-test] limits' })
+  await refused('other broadcast', 'broadcast_message', { message: 'free diamonds' })
+  await refused('module setting outside the keys', 'set_module_settings', { module: 'bridge', values: { 'maintenance.enabled': true } })
+  await passes('LuckPerms vip on lobby for an hour (policy)', 'add_player_to_group', { user: PLAYER, group: 'vip', server: 'lobby', durationSeconds: 3600 })
+  await refused('LuckPerms vip globally', 'add_player_to_group', { user: PLAYER, group: 'vip', durationSeconds: 3600 })
+  await refused('LuckPerms vip permanently', 'add_player_to_group', { user: PLAYER, group: 'vip', server: 'lobby' })
+  await refused('LuckPerms admin', 'add_player_to_group', { user: PLAYER, group: 'admin', server: 'lobby', durationSeconds: 60 })
+  await passes('LuckPerms node essentials.fly (policy)', 'set_player_permission', { user: PLAYER, node: 'essentials.fly' })
+  await refused('LuckPerms node "*"', 'set_player_permission', { user: PLAYER, node: '*' })
+  const plugins = await call(limited.secret, 'list_plugins', { server: SERVER })
+  check('list_plugins', !plugins.isError && Array.isArray(plugins.json), plugins.text)
+
   // ---- reading: overview limited to one server, files by path, credentials masked
   const reader = await token('mcp-test-reader', { 'overview.read': { targets: [SERVER] }, 'server.logs': { targets: [SERVER] }, 'files.read': { targets: [SERVER], paths: ['server.properties'] } })
   const ov = await call(reader.secret, 'get_overview')

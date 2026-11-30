@@ -72,6 +72,9 @@ expect "mcp token set (disable)" "disabled" $CD mcp token set clitest-mcp --disa
 expect "mcp token set (permissions replaced)" "player.kick" $CD mcp token set clitest-mcp --allow player.kick --enable
 expect "mcp token regenerate" "cdm_" $CD mcp token regenerate clitest-mcp
 expect "mcp token refuses unknown permissions" "unknown permission" $CD mcp token set clitest-mcp --allow server.delete
+expect "mcp token set (limits)" "changes:keep_inventory;advance_time=false" $CD mcp token set clitest-mcp --allow world.gamerule="$PAPER" --limit "world.gamerule:changes=keep_inventory;advance_time=false" --allow player.kick --limit "player.kick:protectedPlayers=Owner" --limit player.kick:reasonRequired=true --allow cloud.scale --limit cloud.scale:maxServices=1..5
+expect "mcp token show (limits stored)" "reasonRequired" $CD mcp token show clitest-mcp
+expect "mcp token refuses unknown limits" "unknown limit" $CD mcp token set clitest-mcp --allow player.kick --limit player.kick:modes=survival
 t "mcp token delete" $CD mcp token delete clitest-mcp
 if [ "$MCP_WAS" = "False" ]; then t "mcp off (as before)" $CD mcp off; fi
 

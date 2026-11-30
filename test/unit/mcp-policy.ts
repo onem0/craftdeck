@@ -1,8 +1,13 @@
 // Unit test of the MCP token permissions (what a token may do, docs/mcp.md):
 //   node --experimental-strip-types --no-warnings test/unit/mcp-policy.ts
-import {
-  normalizePermissions, serverAllowed, targetAllowed, actionAllowed, commandAllowed, pathAllowed, folderVisible, maskCredentials, MCP_PERMISSIONS
-} from '../../panel/server/utils/mcp-policy.ts'
+import * as policy from '../../panel/server/utils/mcp-policy.ts'
+const {
+  normalizePermissions, serverAllowed, targetAllowed, actionAllowed, commandAllowed, pathAllowed, folderVisible, maskCredentials, MCP_PERMISSIONS,
+  limitsViolation, mcpGrantsFromV1, mcpPermission
+} = policy
+// mcp-tokens.ts uses the policy through Nitro's auto-imports – provide them as globals for this test
+Object.assign(globalThis, policy)
+const { storedPermissions, grantsColumn } = await import('../../panel/server/utils/mcp-tokens.ts')
 
 let bad = 0
 function check (name: string, got: unknown, want: unknown): void {
@@ -28,17 +33,64 @@ check('true = no limits', normalizePermissions({ 'player.whitelist.add': true })
 check('false/null = not granted', normalizePermissions({ 'player.kick': false, 'player.ban': null }), {})
 check('targets as text', normalizePermissions({ 'server.start': { targets: 'lobby-*, task:Lobby\nmain' } }), { 'server.start': { targets: ['lobby-*', 'task:Lobby', 'main'] } })
 check('targets with "*" = all', normalizePermissions({ 'server.start': { targets: ['*', 'main'] } }), { 'server.start': {} })
+check('limits', normalizePermissions({ 'world.gamerule': { targets: ['main'], limits: { changes: ['keep_inventory', 'advance_time=false'], dimensions: 'minecraft:overworld' } } }), { 'world.gamerule': { targets: ['main'], limits: { changes: ['keep_inventory', 'advance_time=false'], dimensions: ['minecraft:overworld'] } } })
+check('list limits as text (";" or lines)', normalizePermissions({ 'player.kick': { limits: { protectedPlayers: 'Owner; Admin*\nMod' } } }), { 'player.kick': { limits: { protectedPlayers: ['Owner', 'Admin*', 'Mod'] } } })
+check('fixed choices are normalised, all of them = no limit', [normalizePermissions({ 'player.gamemode': { limits: { modes: ['Survival', 'adventure'] } } }), normalizePermissions({ 'world.weather': { limits: { weathers: ['clear', 'rain', 'thunder'] } } })], [{ 'player.gamemode': { limits: { modes: ['survival', 'adventure'] } } }, { 'world.weather': {} }])
+check('numbers, flags, ranges (also as text)', normalizePermissions({ 'server.stop': { limits: { minWarnSeconds: '30', onlyWhenEmpty: 'true' } }, 'cloud.scale': { limits: { maxServices: '1..5', minServices: { max: 2 } } }, 'player.ban': { limits: { reasonRequired: false } } }), { 'server.stop': { limits: { minWarnSeconds: 30, onlyWhenEmpty: true } }, 'player.ban': {}, 'cloud.scale': { limits: { minServices: { max: 2 }, maxServices: { min: 1, max: 5 } } } })
+throws('unknown limit', () => normalizePermissions({ 'player.kick': { limits: { modes: ['survival'] } } }), /unknown limit modes/)
+throws('not one of the choices', () => normalizePermissions({ 'player.gamemode': { limits: { modes: ['hardcore'] } } }), /not one of/)
+throws('number out of bounds', () => normalizePermissions({ 'server.stop': { limits: { minWarnSeconds: 9999 } } }), /between 0 and 600/)
+throws('range min > max', () => normalizePermissions({ 'cloud.scale': { limits: { maxServices: '5..1' } } }), /min is larger/)
+throws('flag must be a boolean', () => normalizePermissions({ 'player.ban': { limits: { reasonRequired: 'yes' } } }), /true or false/)
+throws('nodes are required', () => normalizePermissions({ 'lp.user.node.set': {} }), /at least one entry/)
 check('rule names with spaces', normalizePermissions({ 'automation.run': { targets: ['Daily restart'] } }), { 'automation.run': { targets: ['Daily restart'] } })
 throws('unknown permission', () => normalizePermissions({ 'server.delete': {} }), /unknown permission/)
 throws('targets on a permission without scope', () => normalizePermissions({ 'players.read': { targets: ['main'] } }), /cannot be limited/)
-throws('console commands need patterns', () => normalizePermissions({ 'server.command': {} }), /at least one command pattern/)
+throws('console commands need patterns', () => normalizePermissions({ 'server.command': {} }), /at least one entry/)
 throws('commands only for console commands', () => normalizePermissions({ 'player.kick': { commands: ['kick *'] } }), /no command patterns/)
 throws('paths only for files', () => normalizePermissions({ 'server.logs': { paths: ['logs'] } }), /no path patterns/)
-throws('no ".." in path patterns', () => normalizePermissions({ 'files.read': { paths: ['plugins/../..'] } }), /"\.\."/)
+throws('no ".." in path patterns', () => normalizePermissions({ 'files.read': { limits: { paths: ['plugins/../..'] } } }), /"\.\."/)
 throws('unknown field', () => normalizePermissions({ 'player.kick': { servers: ['main'] } }), /unknown field/)
 throws('invalid target', () => normalizePermissions({ 'server.start': { targets: ['main;rm'] } }), /invalid entry/)
 throws('not an object', () => normalizePermissions(['player.kick']), /object/)
-check('path patterns: leading "/" removed, "**" = all', [normalizePermissions({ 'files.read': { paths: ['/plugins/LuckPerms'] } }), normalizePermissions({ 'files.read': { paths: ['**'] } })], [{ 'files.read': { paths: ['plugins/LuckPerms'] } }, { 'files.read': {} }])
+check('path patterns: leading "/" removed, "**" = all', [normalizePermissions({ 'files.read': { limits: { paths: ['/plugins/LuckPerms'] } } }), normalizePermissions({ 'files.read': { limits: { paths: ['**'] } } })], [{ 'files.read': { limits: { paths: ['plugins/LuckPerms'] } } }, { 'files.read': {} }])
+
+// ---- what 0.6 sent and stored (format 1) – accepted by the API, converted by the migration
+const v1 = { 'server.command': { targets: ['main'], commands: ['list', 'say *'] }, 'files.read': { targets: ['main'], paths: ['server.properties'] }, 'world.time_weather': { targets: ['main'] }, 'player.kick': {} }
+const v2 = { 'server.command': { targets: ['main'], limits: { commands: ['list', 'say *'] } }, 'player.kick': {}, 'world.time': { targets: ['main'] }, 'world.weather': { targets: ['main'] }, 'files.read': { targets: ['main'], limits: { paths: ['server.properties'] } } }
+check('0.6 input is accepted (commands/paths, world.time_weather)', normalizePermissions(v1), v2)
+check('migration: 0.6 permissions keep what they allowed', mcpGrantsFromV1(v1), v2)
+check('migration: what is invalid is dropped (fail closed), the rest stays', mcpGrantsFromV1({ 'server.command': { targets: ['main'] }, 'no.such': {}, 'player.ban': { targets: ['main'] }, 'player.kick': { servers: 1 } }), { 'player.ban': { targets: ['main'] } })
+check('migration: garbage', [mcpGrantsFromV1(null), mcpGrantsFromV1('x'), mcpGrantsFromV1([1])], [{}, {}, {}])
+// stored rows: grants count only while "updated" matches (0.6 may have changed the row after a downgrade)
+const at = '2026-12-01T10:00:00.000Z'
+check('stored: format 2', storedPermissions({ permissions: '{}', grants: grantsColumn(v2, at), updated: at }), v2)
+check('stored: changed by 0.6 after a downgrade -> what 0.6 stored', storedPermissions({ permissions: JSON.stringify({ 'player.kick': {} }), grants: grantsColumn(v2, at), updated: '2026-12-02T10:00:00.000Z' }), { 'player.kick': {} })
+check('stored: written by 0.6 (no grants)', storedPermissions({ permissions: JSON.stringify(v1), grants: null, updated: at }), v2)
+check('stored: unreadable -> nothing', [storedPermissions({ permissions: 'x', grants: 'y', updated: at }), storedPermissions({ permissions: '{}', grants: '{"format":9}', updated: at })], [{}, {}])
+
+// ---- limits of a call
+const lim = (id: string, limits: object, call: object) => limitsViolation(mcpPermission(id)!, normalizePermissions({ [id]: { limits } })[id]!, call as any)
+const gr = { changes: ['keep_inventory', 'advance_time=false', 'random_tick_speed=?'] }
+check('gamerule: only the listed ones', ['keep_inventory=true', 'keep_inventory=false', 'advance_time=false', 'random_tick_speed=3'].map(c => lim('world.gamerule', gr, { changes: c })), [null, null, null, null])
+check('gamerule: others refused', ['advance_time=true', 'mob_griefing=false', 'random_tick_speed=30', 'keep_inventoryx=true'].map(c => lim('world.gamerule', gr, { changes: c }) !== null), [true, true, true, true])
+check('gamerule: message names what is allowed', lim('world.gamerule', gr, { changes: 'mob_griefing=false' }), '"mob_griefing=false" is not allowed – only these gamerules: keep_inventory | advance_time=false | random_tick_speed=?')
+check('dimensions', [lim('world.time', { dimensions: ['minecraft:overworld'] }, { times: 'day', dimensions: 'minecraft:overworld' }), lim('world.time', { dimensions: ['minecraft:overworld'] }, { times: 'day', dimensions: 'minecraft:the_end' }) !== null], [null, true])
+check('players and protected players', [lim('player.kick', { players: ['Guest*'] }, { players: 'Guest42', protectedPlayers: 'Guest42' }), lim('player.kick', { players: ['Guest*'] }, { players: 'Steve' }) !== null, lim('player.kick', { protectedPlayers: ['Owner'] }, { players: 'owner', protectedPlayers: 'owner' }), lim('player.kick', { protectedPlayers: ['Owner'] }, { protectedPlayers: 'Steve' })], [null, true, '"owner" is protected – never these players: Owner', null])
+check('reason required', [lim('player.ban', { reasonRequired: true }, { reasonRequired: false }), lim('player.ban', { reasonRequired: true }, { reasonRequired: true })], ['A reason is required', null])
+check('game modes', [lim('player.gamemode', { modes: ['survival', 'adventure'] }, { modes: 'adventure' }), lim('player.gamemode', { modes: ['survival', 'adventure'] }, { modes: 'creative' }) !== null], [null, true])
+check('warning time and empty servers', [lim('server.stop', { minWarnSeconds: 30 }, { minWarnSeconds: 10 }), lim('server.stop', { minWarnSeconds: 30 }, { minWarnSeconds: 60 }), lim('server.restart', { onlyWhenEmpty: true }, { onlyWhenEmpty: false }), lim('server.restart', { onlyWhenEmpty: true }, { onlyWhenEmpty: true })], ['Warn online players at least 30 seconds (asked for 10)', null, 'Only while nobody is online', null])
+check('ranges', [lim('cloud.scale', { maxServices: '1..5' }, { maxServices: 3 }), lim('cloud.scale', { maxServices: '1..5' }, { maxServices: 6 }), lim('cloud.scale', { maxServices: '1..5' }, { minServices: 50 })], [null, 'maxServices only between 1 and 5 (asked for 6)', null])
+check('temporary only (permanent = unlimited)', [lim('lp.user.group.add', { maxDurationSeconds: 86400 }, { maxDurationSeconds: 3600 }), lim('lp.user.group.add', { maxDurationSeconds: 86400 }, { maxDurationSeconds: Infinity }) !== null, lim('lp.user.group.add', { maxDurationSeconds: 86400 }, { maxDurationSeconds: 90000 }) !== null], [null, true, true])
+check('server contexts ("global" = none)', [lim('lp.user.group.add', { contexts: ['lobby'] }, { contexts: 'lobby' }), lim('lp.user.group.add', { contexts: ['lobby'] }, { contexts: 'global' }) !== null], [null, true])
+check('nodes and values', [lim('lp.user.node.set', { nodes: ['essentials.fly', 'essentials.home*'] }, { nodes: 'essentials.homes.multiple', values: 'true' }), lim('lp.user.node.set', { nodes: ['essentials.fly'] }, { nodes: '*' }) !== null, lim('lp.user.node.set', { nodes: ['essentials.fly'], values: ['true'] }, { nodes: 'essentials.fly', values: 'false' }) !== null], [null, true, true])
+check('module setting keys: every key of a change', [lim('module.settings', { keys: ['motd.*'] }, { keys: ['motd.line1', 'motd.line2'] }), lim('module.settings', { keys: ['motd.*'] }, { keys: ['motd.line1', 'maintenance.enabled'] }) !== null, lim('module.settings', { scopes: ['task'] }, { scopes: 'network' }) !== null], [null, true, true])
+check('messages and length', [lim('network.broadcast', { messages: ['[Event] *'], maxLength: 50 }, { messages: '[Event] Start!', maxLength: 14 }), lim('network.broadcast', { messages: ['[Event] *'] }, { messages: 'Free stuff' }) !== null, lim('network.broadcast', { maxLength: 5 }, { maxLength: 6 }) !== null], [null, true, true])
+check('log files and lines', [lim('server.logs', { files: ['latest.log'], maxLines: 200 }, { files: 'latest.log', maxLines: 100 }), lim('server.logs', { files: ['latest.log'] }, { files: '2026-11-30-1.log.gz' }) !== null, lim('server.logs', { maxLines: 200 }, { maxLines: 201 }) !== null], [null, true, true])
+check('console commands through limits', [lim('server.command', { commands: ['say *'] }, { commands: 'say hi' }), lim('server.command', { commands: ['say *'] }, { commands: 'op x' }) !== null], [null, true])
+check('a required limit that is missing refuses (fail closed)', limitsViolation(mcpPermission('server.command')!, {}, { commands: 'list' }), 'Allowed commands: none allowed')
+check('a value the call does not name is not checked', lim('player.kick', { players: ['Guest*'] }, {}), null)
+check('every limit key belongs to its permission', MCP_PERMISSIONS.every(p => new Set((p.limits || []).map(l => l.key)).size === (p.limits || []).length), true)
 
 // ---- servers
 const lobby1 = { id: 'lobby-1', task: 'Lobby', groups: ['lobby'] }
