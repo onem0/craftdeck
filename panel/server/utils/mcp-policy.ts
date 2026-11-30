@@ -26,7 +26,8 @@ export interface McpLimitDef {
   strict?: boolean // list: only the options are valid entries
   deny?: boolean // list: matching values are refused
   required?: boolean // list: the permission needs at least one entry
-  match?: 'command' | 'path' | 'keyvalue' // list: how entries are matched (default: glob, case-insensitive)
+  match?: 'command' | 'path' | 'keyvalue' | 'modulekey' | 'scope' // list: how entries are matched (default: glob, case-insensitive)
+  entry?: RegExp // list: what an entry must look like (besides no control characters)
   compare?: 'max' | 'min' // number
   min?: number // number/range: bounds of the limit itself
   max?: number
@@ -139,10 +140,19 @@ export const MCP_PERMISSIONS: McpPermissionDef[] = [
   { id: 'world.border', group: 'worlds', label: 'Set the world border', description: 'worldborder set <size> (and its centre) in a dimension.', risk: 'change', scope: 'servers', limits: [{ key: 'maxSize', type: 'number', compare: 'max', min: 1, max: 59_999_968, label: 'Diameter at most … blocks' }, { key: 'minSize', type: 'number', compare: 'min', min: 1, max: 59_999_968, label: 'Diameter at least … blocks' }, DIMENSIONS] },
   // modules
   { id: 'module.read', group: 'modules', label: 'Read modules', description: 'Modules, their actions, settings and status. Limited to targets: module ids.', risk: 'read', scope: 'modules' },
-  { id: 'module.action', group: 'modules', label: 'Run module actions', description: 'Run actions a plugin offers. Limited to targets: module/action, e.g. my-plugin/reload or my-plugin/*.', risk: 'change', scope: 'actions' },
   {
-    id: 'module.settings', group: 'modules', label: 'Change module settings', description: 'Change settings of a module (pushed live to the services). Limited to targets: module ids.', risk: 'high', scope: 'modules',
-    limits: [{ key: 'keys', type: 'list', label: 'Only these setting keys', placeholder: 'motd.*; maintenance.bypass-players', hint: 'Every key of a change must match. Empty = every key.' }, { key: 'scopes', type: 'list', strict: true, options: ['network', 'group', 'task', 'service'], label: 'Only on these scopes', hint: 'Empty = every scope.' }]
+    id: 'module.action', group: 'modules', label: 'Run module actions', description: 'Run actions a plugin offers. Limited to targets: module/action, e.g. my-plugin/reload or my-plugin/*.', risk: 'change', scope: 'actions',
+    limits: [
+      { key: 'params', type: 'list', match: 'keyvalue', label: 'Only these parameters', placeholder: 'amount=?; reason', hint: '"name" = any value, "name=value" = only that value (* and ? work). Every parameter of a call must match. Empty = any parameters.' },
+      { key: 'services', type: 'list', label: 'Only on these services', placeholder: 'lobby-*', hint: 'The call must name a matching service (it does not run on all services at once). Empty = any.' }
+    ]
+  },
+  {
+    id: 'module.settings', group: 'modules', label: 'Change module settings', description: 'Change settings of a module for the network, a group, a task or a service (pushed live to the services; the module checks types and ranges). Limited to targets: module ids.', risk: 'high', scope: 'modules',
+    limits: [
+      { key: 'keys', type: 'list', match: 'modulekey', label: 'Only these settings', placeholder: 'motd.*; maintenance.enabled=false; shop/prices.*', hint: '"key" = any value, "key=value" = only that value, "module/key" = only in that module (* and ? work; null = reset). Every key of a change must match. Empty = every setting.' },
+      { key: 'scopes', type: 'list', match: 'scope', entry: /^(network|(group|task|service)(:[\w.*?-]{1,48})?)$/i, options: ['network', 'group', 'task', 'service'], label: 'Only on these scopes', hint: '"group" = every group, "group:lobby", "task:Lobby", "service:lobby-*". Empty = every scope.' }
+    ]
   },
   // automation
   { id: 'automation.read', group: 'automation', label: 'Read rules', description: 'Automation rules with their triggers, actions and last results.', risk: 'read' },
@@ -208,6 +218,7 @@ function normalizeLimit (def: McpLimitDef, v: unknown, what: string): McpLimitVa
     case 'list': {
       let list = textList(v, what, ENTRY, 100, /[\n;]/)
       if (!list) return undefined
+      if (def.entry) for (const x of list) if (!def.entry.test(x)) throw bad(`${what}: invalid entry "${x.slice(0, 80)}"`)
       if (def.strict) {
         list = list.map((x) => {
           const o = def.options!.find(y => y.toLowerCase() === x.toLowerCase())
@@ -427,11 +438,33 @@ function keyValueMatches (pattern: string, value: string): boolean {
   return globMatch(pattern, value)
 }
 
+/**
+ * Module settings: the value of a call is "module/key=value". "key[=value]" matches in every module,
+ * "module/key[=value]" only in that module (a "/" after the "=" belongs to the value).
+ */
+function moduleKeyMatches (pattern: string, value: string): boolean {
+  const slash = pattern.indexOf('/'), eq = pattern.indexOf('=')
+  if (slash >= 0 && (eq < 0 || slash < eq)) return keyValueMatches(pattern, value)
+  return keyValueMatches(pattern, value.slice(value.indexOf('/') + 1))
+}
+
+/** Scopes: "group" matches every group, "group:lobby" / "task:Lob*" one (globs); the value is "network" or "kind:id". */
+function scopeMatches (pattern: string, value: string): boolean {
+  return pattern.includes(':') ? globMatch(pattern, value) : globMatch(pattern, value.split(':')[0]!)
+}
+
+/** A value as limits see it: text as is, numbers and booleans as text, null as "null", anything else as JSON. */
+export function limitText (v: unknown): string {
+  return typeof v === 'string' ? v : v === null || v === undefined ? 'null' : typeof v === 'number' || typeof v === 'boolean' ? String(v) : JSON.stringify(v)
+}
+
 function listMatches (def: McpLimitDef, patterns: string[], value: string): boolean {
   switch (def.match) {
     case 'command': return commandAllowed(patterns, value)
     case 'path': return pathAllowed(patterns, value)
     case 'keyvalue': return patterns.some(p => keyValueMatches(p, value))
+    case 'modulekey': return patterns.some(p => moduleKeyMatches(p, value))
+    case 'scope': return patterns.some(p => scopeMatches(p, value))
     default: return patterns.some(p => globMatch(p, value))
   }
 }

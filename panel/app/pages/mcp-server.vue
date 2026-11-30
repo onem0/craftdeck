@@ -109,8 +109,8 @@
                           <!-- patterns -->
                           <template v-else-if="l.type === 'list'">
                             <UTextarea v-model="form.perms[p.id].limits[l.key]" :rows="2" autoresize class="w-full font-mono" :placeholder="(l.placeholder || '').replaceAll('; ', '\n')" />
-                            <div v-if="l.options?.length" class="mt-1 flex flex-wrap gap-1">
-                              <UButton v-for="o in l.options" :key="o" size="xs" color="neutral" variant="ghost" icon="i-lucide-plus" class="font-mono" :label="o" @click="addLine(p.id, l.key, o)" />
+                            <div v-if="limitSuggestions(p, l).length" class="mt-1 flex max-h-28 flex-wrap gap-1 overflow-y-auto">
+                              <UButton v-for="o in limitSuggestions(p, l)" :key="o" size="xs" color="neutral" variant="ghost" icon="i-lucide-plus" class="font-mono" :label="o" @click="addLine(p.id, l.key, o)" />
                             </div>
                           </template>
                           <UInput v-else-if="l.type === 'number'" v-model="form.perms[p.id].limits[l.key]" type="number" :min="l.min" :max="l.max" class="w-48" :placeholder="t('mcp.noLimit')" />
@@ -243,6 +243,18 @@ function toggleOption (id: string, key: string, o: string) {
   const i = list.indexOf(o)
   if (i >= 0) list.splice(i, 1)
   else list.push(o)
+}
+/** Entries the panel can suggest for a limit: its options plus what exists in the network. */
+function limitSuggestions (p: any, l: any): string[] {
+  const tg = data.value?.targets
+  const out: string[] = [...(l.options || [])]
+  if (tg) {
+    if (l.key === 'scopes') out.push(...tg.groups.map((g: string) => `group:${g}`), ...tg.tasks.map((t: string) => `task:${t}`))
+    if (l.key === 'contexts') out.push('global', ...tg.groups)
+    if (p.id === 'module.settings' && l.key === 'keys') out.push(...tg.modules.flatMap((m: any) => (m.settings || []).map((k: string) => `${m.id}/${k}`)))
+    if (p.id === 'module.action' && l.key === 'services') out.push(...tg.servers)
+  }
+  return [...new Set(out)]
 }
 function addLine (id: string, key: string, v: string) {
   const f = form.perms[id]!.limits

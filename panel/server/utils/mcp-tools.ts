@@ -576,17 +576,19 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: 'get_module', perm: 'module.read', title: 'A module: settings, actions, status',
-    description: 'The settings of a module (keys, types, descriptions, stored values per scope), its actions with their parameters and its status per service.',
-    input: obj({ module: MODULE }, ['module']), readOnly: true, idempotent: true,
+    description: 'The settings of a module (keys, types, allowed values, defaults, descriptions), the values stored per scope ("network", "group:lobby", "task:Lobby", "service:lobby-1"), its actions with their parameters and its status per service. With service: also the values that service gets (all scopes merged).',
+    input: obj({ module: MODULE, service: { type: 'string', pattern: '^[A-Za-z0-9][\\w.-]{0,63}$', description: 'Also show the values this service gets' } }, ['module']), readOnly: true, idempotent: true,
     run: async (a, ctx) => {
       ctx.allow(targetAllowed(ctx.grant.targets, a.module), `module ${a.module}`)
       const m = await ctx.api('GET', `/modules/${enc(a.module)}`)
+      const resolved = a.service ? await ctx.api('GET', `/modules/${enc(a.module)}/resolved/${enc(a.service)}`) : undefined
       const en = (x: any) => (x && typeof x === 'object' ? x.en ?? Object.values(x)[0] : x)
       const fields = (sch: any) => (sch?.sections || []).flatMap((s: any) => s.fields.map((f: any) => ({ key: f.key, type: f.type, label: en(f.label), description: en(f.description), default: f.default, options: f.options, min: f.min, max: f.max })))
       return {
         id: m.descriptor?.id, name: m.descriptor?.name, settings: fields(m.descriptor?.schema), values: m.values,
         actions: (m.descriptor?.actions || []).map((x: any) => ({ id: x.id, label: x.label, params: fields(x.params) })),
-        status: m.status, services: m.services, online: m.online
+        status: m.status, services: m.services, online: m.online,
+        ...(resolved ? { resolvedFor: { service: a.service, values: resolved } } : {})
       }
     }
   },
@@ -596,18 +598,26 @@ export const MCP_TOOLS: McpTool[] = [
     input: obj({ module: MODULE, action: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,47}$', description: 'Action id (get_module)' }, params: { type: 'object', description: 'Parameters of the action' }, service: { type: 'string', pattern: '^[A-Za-z0-9][\\w.-]{0,63}$', description: 'Only on this service (default: all that run the module)' } }, ['module', 'action']),
     run: async (a, ctx) => {
       ctx.allow(actionAllowed(ctx.grant.targets, a.module, a.action), `module action ${a.module}/${a.action}`)
-      return ctx.api('POST', `/modules/${enc(a.module)}/actions/${enc(a.action)}`, { params: a.params || {}, ...(a.service ? { service: a.service } : {}) })
+      const params = (a.params || {}) as Record<string, unknown>
+      ctx.allow(!limitList(ctx.grant, 'services') || !!a.service, 'this token runs actions only on named services – give service')
+      ctx.limits({ params: Object.entries(params).map(([k, v]) => `${k}=${limitText(v)}`), services: a.service })
+      return ctx.api('POST', `/modules/${enc(a.module)}/actions/${enc(a.action)}`, { params, ...(a.service ? { service: a.service } : {}) })
     }
   },
   {
     name: 'set_module_settings', perm: 'module.settings', title: 'Change module settings',
-    description: 'Sets settings of a module for the network, a group, a task or a service (null removes a value so the next scope applies). Pushed live to the services.',
-    input: obj({ module: MODULE, scope: { type: 'string', enum: ['network', 'group', 'task', 'service'], description: 'Default network' }, scopeId: { type: 'string', maxLength: 64, description: 'Group/task/service name for those scopes' }, values: { type: 'object', description: '{key: value | null}' } }, ['module', 'values']),
+    description: 'Sets settings of a module for the whole network, a group, a task or one service – the more specific scope wins (service > task > group > network). null removes a value at that scope, so the next one applies again. The module checks types and ranges (get_module shows them); the change is pushed live to the services. get_my_permissions lists which settings, values and scopes this token may change.',
+    input: obj({ module: MODULE, scope: { type: 'string', enum: ['network', 'group', 'task', 'service'], description: 'Default network' }, scopeId: { type: 'string', pattern: '^[A-Za-z0-9][\\w.-]{0,63}$', description: 'Group, task or service name for those scopes' }, values: { type: 'object', description: '{"key": value} – null resets a key at this scope' } }, ['module', 'values']),
     idempotent: true,
     run: async (a, ctx) => {
       ctx.allow(targetAllowed(ctx.grant.targets, a.module), `module ${a.module}`)
-      ctx.limits({ keys: Object.keys(a.values), scopes: a.scope || 'network' })
-      return ctx.api('PUT', `/modules/${enc(a.module)}/settings`, { scope: a.scope || 'network', scopeId: a.scopeId || '', values: a.values })
+      const scope = a.scope || 'network'
+      if (scope !== 'network' && !a.scopeId) throw new McpToolError(`scopeId: the ${scope} to change`)
+      const values = a.values as Record<string, unknown>
+      if (!Object.keys(values).length) throw new McpToolError('values: at least one setting')
+      ctx.limits({ keys: Object.entries(values).map(([k, v]) => `${a.module}/${k}=${limitText(v)}`), scopes: scope === 'network' ? 'network' : `${scope}:${a.scopeId}` })
+      const r = await ctx.api('PUT', `/modules/${enc(a.module)}/settings`, { scope, scopeId: scope === 'network' ? '' : a.scopeId, values })
+      return { module: a.module, scope: scope === 'network' ? 'network' : `${scope}:${a.scopeId}`, changed: r?.changed ?? Object.keys(values) }
     }
   },
 

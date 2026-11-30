@@ -20,7 +20,11 @@ export function registerMcpRoutes (): void {
         servers: c.servers.map(s => s.id),
         tasks: c.cloud.tasks.map(t => t.name),
         groups: c.cloud.groups.map(g => g.name),
-        modules: listModules().map(m => ({ id: m.id, actions: m.actions })),
+        modules: listModules().map((m) => {
+          let settings: string[] = []
+          try { settings = getModule(m.id).schema.sections.flatMap(s => s.fields.map(f => f.key)) } catch {}
+          return { id: m.id, actions: m.actions, settings }
+        }),
         rules: listRules().map(r => ({ id: r.id, name: r.name }))
       }
     }
