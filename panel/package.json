@@ -1,6 +1,6 @@
 {
   "name": "craftdeck-panel",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "private": true,
   "type": "module",
   "description": "Self-hosted Minecraft cloud (nodes, templates, tasks, services) with web panel, CLI, network API and plugin SDK",

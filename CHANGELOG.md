@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.2] – 2026-12-01
+
+### Changed
+- **Module permissions of an MCP token are ticked, not typed:** for *Read modules*, *Run module actions* and *Change
+  module settings* the token editor shows the same list as the Modules page – every module with its sections and
+  settings (or its actions) – with a box per setting, per action and per module, and one box for everything. Where a
+  token may change settings (the whole network, every group or single groups, tasks, services) and on which
+  services it may run actions is ticked too. No text fields.
+  - Rules a token got through the API/CLI that the list cannot show are kept and listed, each removable; rules of
+    0.7/0.8 with module targets and setting keys are shown and saved as ticks with the same meaning.
+  - A list with nothing ticked cannot be saved (an empty list would mean "everything").
+- The panel gets the sections, settings and actions of every module with `GET /api/v1/mcp`.
+
 ## [0.8.1] – 2026-12-01
 
 ### Security

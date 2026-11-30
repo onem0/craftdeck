@@ -137,7 +137,15 @@ next one applies again. The module's schema still checks every value (types, min
 change is pushed live to the services. In `keys`, the key and the value of a pattern are matched separately; the
 value `null` matches only a reset (never the text "null"), `*` matches every value and resets.
 
-How far a token may go is up to you:
+**In the panel you tick it:** the token editor shows, for *Read modules*, *Run module actions* and *Change module
+settings*, the same list as the Modules page – every module with its sections and settings (or actions) – and you tick
+what the token may use; a module's box ticks all of it, the first box everything (also modules that register later).
+Below the list you tick where it may change settings (the whole network, every group or single groups, tasks,
+services) or on which services it may run actions. There is nothing to type. Rules a token got through the API or the
+CLI that the list cannot show (patterns such as `prices.*` or `maintenance.enabled=false`) are kept and listed under
+the boxes, each with a button to remove it. A list with nothing ticked cannot be saved.
+
+Through the API and the CLI the same is written as limits:
 
 | Token may … | Targets | `keys` | `scopes` |
 |---|---|---|---|

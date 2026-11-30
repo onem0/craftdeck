@@ -1,1 +1,1 @@
-export const PANEL_VERSION = '0.8.1'
+export const PANEL_VERSION = '0.8.2'
