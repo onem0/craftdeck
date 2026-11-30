@@ -36,6 +36,26 @@ export function useApi () {
   const put = <T = any>(path: string, body?: any) => request<T>(path, { method: 'PUT', body })
   const del = <T = any>(path: string, body?: any) => request<T>(path, { method: 'DELETE', body })
 
+  /** Uploads a file as raw body (PUT) with progress; errors are thrown, not shown. */
+  function upload<T = any> (path: string, query: Record<string, string>, file: Blob, onProgress?: (loaded: number) => void): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('PUT', `/api/v1${path}?${new URLSearchParams(query)}`)
+      xhr.setRequestHeader('x-craftdeck-csrf', csrf())
+      xhr.setRequestHeader('content-type', 'application/octet-stream')
+      xhr.upload.onprogress = (e) => onProgress?.(e.loaded)
+      xhr.onload = () => {
+        let b: any = {}
+        try { b = JSON.parse(xhr.responseText) } catch {}
+        if (xhr.status >= 200 && xhr.status < 300) return resolve(b as T)
+        if (xhr.status === 401) navigateTo('/login')
+        reject(new Error(b.statusMessage || b.message || xhr.statusText || `HTTP ${xhr.status}`))
+      }
+      xhr.onerror = () => reject(new Error('Network error'))
+      xhr.send(file)
+    })
+  }
+
   /** Waits for a background job; calls onLog with new lines. */
   async function waitJob (job: JobInfo, onLog?: (lines: string[]) => void): Promise<JobInfo> {
     let seen = 0
@@ -51,7 +71,7 @@ export function useApi () {
     return j
   }
 
-  return { request, get, post, put, del, waitJob }
+  return { request, get, post, put, del, upload, waitJob }
 }
 
 /** Loads data and optionally refreshes it every `poll` ms while the component is mounted. */

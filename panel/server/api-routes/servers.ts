@@ -1,6 +1,6 @@
 // Server routes: lifecycle, console, logs, players, server.properties, files, JVM, priority, autostart, updates.
-import { createReadStream, existsSync, openSync, readSync, closeSync, readdirSync, statSync, readFileSync, realpathSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { createReadStream, existsSync, openSync, readSync, closeSync, readdirSync, statSync, readFileSync, realpathSync, mkdirSync, renameSync, copyFileSync, rmSync, chmodSync, lstatSync } from 'node:fs'
+import { join, relative, dirname, sep } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 
 export function registerServerRoutes (): void {
@@ -204,13 +204,102 @@ export function registerServerRoutes (): void {
     return { ok: true, backup: r.backup }
   })
 
-  route('GET', '/servers/:id/download', 'Download a file from the server directory (query: path)', (event, p) => {
+  // file manager: new folder, delete (into the backups), rename/move, upload
+
+  /** A path inside the server that the file manager may change: not the directory itself, nothing secret. */
+  const managed = (s: ServerEntry, rel: string) => {
+    const root = realpathSync(s.dir)
+    const abs = safePath(s.dir, rel)
+    if (abs === root) throw createError({ statusCode: 400, statusMessage: 'Not possible for the server directory itself' })
+    if (isSecretPath(rel) || isSecretPath(relative(root, abs))) throw createError({ statusCode: 403, statusMessage: 'Secret files cannot be changed in the panel' })
+    return { root, abs }
+  }
+  /** Worlds of a running server are not moved away under it. */
+  const notLiveWorld = (s: ServerEntry, abs: string) => {
+    if (existsSync(join(abs, 'level.dat')) && javaPid(s.dir)) throw createError({ statusCode: 409, statusMessage: `This is a world of the running server – stop ${s.name} first` })
+  }
+
+  route('POST', '/servers/:id/mkdir', 'Create a folder (body: path)', async (event, p) => {
+    const s = getServer(p.id!)
+    const b = await body<{ path: string }>(event)
+    const rel = checkNewPath(str(b.path, 'path', 500))
+    const { abs } = managed(s, rel)
+    if (existsSync(abs)) throw createError({ statusCode: 409, statusMessage: 'Already exists' })
+    mkdirSync(abs, { recursive: true })
+    audit(actorOf(event), 'file.mkdir', s.id, { path: rel })
+    return { ok: true }
+  })
+
+  route('POST', '/servers/:id/delete', 'Delete a file or folder (body: path) – it is moved to ~/.craftdeck/backups/files', async (event, p) => {
+    const s = getServer(p.id!)
+    const b = await body<{ path: string }>(event)
+    const rel = str(b.path, 'path', 500)
+    const { root, abs } = managed(s, rel)
+    if (!existsSync(abs)) throw createError({ statusCode: 404, statusMessage: 'Not found' })
+    notLiveWorld(s, abs)
+    const backup = moveToBackup(s.id, root, abs)
+    audit(actorOf(event), 'file.delete', s.id, { path: rel, backup })
+    return { backup }
+  })
+
+  route('POST', '/servers/:id/rename', 'Rename or move a file or folder (body: from, to)', async (event, p) => {
+    const s = getServer(p.id!)
+    const b = await body<{ from: string; to: string }>(event)
+    const from = managed(s, str(b.from, 'from', 500)).abs
+    const to = managed(s, checkNewPath(str(b.to, 'to', 500), 'to')).abs
+    if (!existsSync(from)) throw createError({ statusCode: 404, statusMessage: 'Not found' })
+    if (existsSync(to)) throw createError({ statusCode: 409, statusMessage: 'The target already exists' })
+    if (to.startsWith(from + sep)) throw createError({ statusCode: 400, statusMessage: 'A folder cannot be moved into itself' })
+    notLiveWorld(s, from)
+    mkdirSync(dirname(to), { recursive: true })
+    renameSync(from, to)
+    audit(actorOf(event), 'file.rename', s.id, { from: b.from, to: b.to })
+    return { ok: true }
+  })
+
+  route('PUT', '/servers/:id/upload', 'Upload a file: raw body; query path (folder), name – an existing file is backed up first', async (event, p) => {
+    const s = getServer(p.id!)
+    const q = getQuery(event)
+    const name = String(q.name || ''), folder = String(q.path || '')
+    if (/[/\\]/.test(name)) throw createError({ statusCode: 400, statusMessage: 'name: a file name without folder' })
+    const rel = checkNewPath(folder ? `${folder}/${name}` : name, 'name')
+    const { root, abs } = managed(s, rel)
+    if (existsSync(abs) && !lstatSync(abs).isFile()) throw createError({ statusCode: 409, statusMessage: 'A folder with this name exists' })
+    const up = await receiveUpload(event)
+    try {
+      const mode = existsSync(abs) ? statSync(abs).mode & 0o777 : 0o644
+      const backup = backupFile(s.id, abs, root)
+      mkdirSync(dirname(abs), { recursive: true })
+      try { renameSync(up.file, abs) } catch (e: any) {
+        if (e?.code !== 'EXDEV') throw e
+        copyFileSync(up.file, abs) // panel home and server directory on different file systems
+      }
+      chmodSync(abs, mode)
+      audit(actorOf(event), 'file.upload', s.id, { path: rel, bytes: up.bytes, backup })
+      return { ok: true, bytes: up.bytes, backup }
+    } finally {
+      rmSync(up.file, { force: true })
+    }
+  })
+
+  route('GET', '/servers/:id/download', 'Download a file, or a folder as ZIP, from the server directory (query: path)', async (event, p) => {
     const s = getServer(p.id!)
     const rel = String(getQuery(event).path || '')
     if (isSecretPath(rel)) throw createError({ statusCode: 403, statusMessage: 'Secret files cannot be downloaded' })
     const f = safePath(s.dir, rel)
-    if (!existsSync(f) || !statSync(f).isFile()) throw createError({ statusCode: 404, statusMessage: 'Not found' })
-    if (isSecretPath(relative(realpathSync(s.dir), f))) throw createError({ statusCode: 403, statusMessage: 'Secret files cannot be downloaded' })
+    const root = realpathSync(s.dir)
+    if (!existsSync(f)) throw createError({ statusCode: 404, statusMessage: 'Not found' })
+    if (isSecretPath(relative(root, f))) throw createError({ statusCode: 403, statusMessage: 'Secret files cannot be downloaded' })
+    if (statSync(f).isDirectory()) {
+      // secret files inside the folder are left out of the ZIP
+      const zip = await zipFolder(s.dir, rel, abs => isSecretPath(relative(root, abs)))
+      removeLater(zip)
+      setHeader(event, 'content-type', 'application/zip')
+      setHeader(event, 'content-length', statSync(zip).size)
+      setHeader(event, 'content-disposition', `attachment; filename="${(s.id + (rel ? '-' + rel : '')).replace(/[^\w.-]+/g, '-')}.zip"`)
+      return sendStream(event, createReadStream(zip))
+    }
+    if (!statSync(f).isFile()) throw createError({ statusCode: 404, statusMessage: 'Not found' })
     setHeader(event, 'content-type', 'application/octet-stream')
     setHeader(event, 'content-disposition', `attachment; filename="${f.split('/').pop()!.replace(/"/g, '')}"`)
     return sendStream(event, createReadStream(f))

@@ -126,7 +126,6 @@
                 <span class="font-mono font-semibold">{{ selected }}</span>
                 <span class="text-xs text-muted">{{ templates.find(x => x.ref === selected)?.usedBy.join(', ') }}</span>
                 <div class="ml-auto flex flex-wrap gap-1">
-                  <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-file-up" :label="t('cloud.upload')" @click="pick('file')" />
                   <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-file-archive" :label="t('cloud.uploadZip')" @click="pick('extract')" />
                   <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-globe" :label="t('cloud.uploadWorld')" @click="pick('world')" />
                   <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-download" :label="t('cloud.download')" :to="`/api/v1/cloud/templates/${selected}/download`" external target="_blank" />

@@ -55,6 +55,8 @@ services get the Paper bridge.
 | `CRAFTDECK_HOME=<home> PROXY_PORT=25565 python3 test/checks.py` | MOTD ping, online mode of the proxy, every Paper backend refuses direct connections |
 | `test/update-test.sh setup source bridges broken crash ui rollback release branch cleanup` | the self-update end to end on its own test installation (own program folder, network folder, systemd service and port, scratch git clone): source update with the service running on, rolling bridge replacement, a broken build, a version that fails after the restart (automatic rollback + database restore), banner and buttons in the browser, manual rollback, a release from a fake GitHub (tampered package rejected), the branch channel |
 | `node test/screenshots.mjs http://127.0.0.1:8421 docs/screenshots` | README screenshots (personal data is replaced before the shot) |
+| `node --experimental-strip-types --no-warnings test/unit/yaml-edit.ts [folder with .yml files]` | the edits of the panel's YAML editor change only the edited spot (comments, quoting, indentation stay), SnakeYAML booleans, CRLF; with a folder also every key, value and list of real config files |
+| `node --experimental-strip-types --no-warnings test/unit/exec-policy.ts` | which CLI commands `/cloud exec` may run in game |
 
 `mctest.py` speaks just enough of the protocol for these tests (login, configuration, play: chat, commands, entity
 and block updates, boss bars). Use it only against a proxy in offline mode that is bound to 127.0.0.1.

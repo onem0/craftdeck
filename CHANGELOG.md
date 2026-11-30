@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **YAML editor** in the panel's file editor (servers, templates, plugin configs): `.yml`/`.yaml` files open as a
+  tree of keys with a fitting input per value – switches for booleans, number fields, text fields, collapsible
+  sections and lists, the file's comments as help, search, add/remove keys and list items, undo. A switch next to
+  Save goes back to the plain text; the choice is kept in the browser (default: YAML editor). Changes touch only the
+  edited spot of the text: comments, blank lines, quoting and indentation of everything else stay byte for byte.
+  Values are read like SnakeYAML reads them (`yes`/`no`/`on`/`off` are booleans, `y`/`n` are text), and text that
+  would be read as something else is quoted. A file that is not valid YAML opens as text.
+- **File manager** in the panel: new folder, new file, upload files and whole folders (buttons or drag & drop, with
+  progress; existing files are backed up before they are replaced), rename, delete (also several at once), download
+  a folder as ZIP. Deleted files and folders are moved to the backups, not deleted for good.
+  - New routes for servers: `POST /api/v1/servers/:id/mkdir`, `POST /api/v1/servers/:id/delete`,
+    `POST /api/v1/servers/:id/rename`, `PUT /api/v1/servers/:id/upload`; `GET /api/v1/servers/:id/download`
+    returns a ZIP for a folder (secret files are left out).
+
+### Changed
+- File uploads into templates accept any file name that is a plain name (before: only letters, digits, `.`, `-`, `_`
+  and spaces); new folders and rename targets are checked the same way. Deleting or moving the template folder
+  itself through the file routes is refused, and so is moving a folder into itself.
+
 ## [0.5.0] – 2026-11-29
 
 ### Added

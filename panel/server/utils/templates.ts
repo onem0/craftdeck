@@ -397,8 +397,8 @@ export function backupTemplatePath (ref: string, rel: string): string | null {
 
 // ---------------------------------------------------------------- export
 
-/** Writes a ZIP of dir (optionally only a sub path) into the cache and returns its path. */
-export async function zipFolder (dir: string, sub = ''): Promise<string> {
+/** Writes a ZIP of dir (optionally only a sub path) into the cache and returns its path. skip: leave out these files/folders. */
+export async function zipFolder (dir: string, sub = '', skip?: (abs: string) => boolean): Promise<string> {
   const base = sub ? safePath(dir, sub) : dir
   if (!existsSync(base)) bad('not found', 404)
   const outDir = join(CACHE_DIR, 'exports')
@@ -417,7 +417,7 @@ export async function zipFolder (dir: string, sub = ''): Promise<string> {
       for (const n of readdirSync(d)) {
         const p = join(d, n)
         const st = lstatSync(p)
-        if (st.isSymbolicLink()) continue
+        if (st.isSymbolicLink() || skip?.(p)) continue
         if (st.isDirectory()) walk(p)
         else files.push(p)
       }

@@ -1,6 +1,6 @@
 // File access for the editor: only inside a registered server directory, no escaping via ".." or symlinks,
 // text files only, size limited. Every write makes a backup first (~/.craftdeck/backups/files/...).
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync, copyFileSync, chmodSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync, copyFileSync, chmodSync, cpSync, rmSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep, extname } from 'node:path'
 
 export const TEXT_EXT = new Set(['.yml', '.yaml', '.toml', '.properties', '.json', '.json5', '.conf', '.txt', '.cfg', '.ini', '.sh', '.secret', '.log', '.md', '.hocon', '.mcmeta'])
@@ -54,6 +54,37 @@ export function listDir (base: string, rel: string): DirEntry[] {
 export function isSecretPath (rel: string): boolean {
   const p = '/' + String(rel || '').replace(/\\/g, '/').replace(/^\/+/, '')
   return /\/forwarding\.secret$|\.env$|\/\.craftdeck(\/|$)/i.test(p)
+}
+
+/**
+ * Checks a relative path that the panel is asked to create (upload, new folder, rename target):
+ * every segment must be a plain file name – no control characters, no "." / "..", at most 255 bytes.
+ */
+export function checkNewPath (rel: string, what = 'path'): string {
+  const p = String(rel || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  if (!p) throw createError({ statusCode: 400, statusMessage: `${what} required` })
+  for (const seg of p.split('/')) {
+    if (!seg || seg === '.' || seg === '..' || /[\u0000-\u001f\u007f]/.test(seg) || seg !== seg.trim() || Buffer.byteLength(seg) > 255) {
+      throw createError({ statusCode: 400, statusMessage: `${what}: invalid name "${seg.slice(0, 60)}"` })
+    }
+  }
+  return p
+}
+
+/** Moves a file or folder of a server into its backups (~/.craftdeck/backups/files/<id>/<path>.<time>) instead of deleting it. */
+export function moveToBackup (serverId: string, root: string, abs: string): string {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const dest = join(BACKUP_DIR, 'files', serverId, relative(realpathSync(root), abs) + '.' + stamp)
+  mkdirSync(dirname(dest), { recursive: true, mode: 0o700 })
+  try {
+    renameSync(abs, dest)
+  } catch (e: any) {
+    if (e?.code !== 'EXDEV') throw e
+    // server directory on another file system than the panel home: copy, then remove
+    cpSync(abs, dest, { recursive: true, preserveTimestamps: true })
+    rmSync(abs, { recursive: true, force: true })
+  }
+  return dest
 }
 
 export function isHiddenTop (name: string): boolean {

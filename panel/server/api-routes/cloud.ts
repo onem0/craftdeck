@@ -1,6 +1,6 @@
 // Cloud routes: nodes, groups, tasks, services, templates, network maintenance.
-import { createReadStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { createReadStream, existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
+import { basename, join, sep } from 'node:path'
 
 export function registerCloudRoutes (): void {
   route('GET', '/cloud', 'Cloud overview: nodes (RAM use), groups, tasks, services with state and players, recent events', () => cloudOverview())
@@ -212,16 +212,20 @@ export function registerCloudRoutes (): void {
   route('POST', '/cloud/templates/:group/:name/mkdir', 'Create a folder in a template (body: path)', async (event, p) => {
     const { dir, ref } = tref(p)
     const b = await body<{ path: string }>(event)
-    const t = safePath(dir, str(b.path, 'path', 300))
+    const rel = checkNewPath(str(b.path, 'path', 300))
+    noSecret(rel)
+    const t = safePath(dir, rel)
+    if (existsSync(t)) throw createError({ statusCode: 409, statusMessage: 'already exists' })
     mkdirSync(t, { recursive: true })
     audit(actorOf(event), 'template.mkdir', ref, { path: b.path })
     return { ok: true }
   })
 
   route('POST', '/cloud/templates/:group/:name/delete', 'Delete a file or folder of a template (body: path) – moved to the template backups', async (event, p) => {
-    const { ref } = tref(p)
+    const { dir, ref } = tref(p)
     const b = await body<{ path: string }>(event)
     const rel = str(b.path, 'path', 500)
+    if (safePath(dir, rel) === realpathSync(dir)) throw createError({ statusCode: 400, statusMessage: 'use DELETE /cloud/templates/:group/:name for the whole template' })
     const dest = backupTemplatePath(ref, rel)
     if (!dest) throw createError({ statusCode: 404, statusMessage: 'not found' })
     audit(actorOf(event), 'template.delete-path', ref, { path: rel, backup: dest })
@@ -231,9 +235,13 @@ export function registerCloudRoutes (): void {
   route('POST', '/cloud/templates/:group/:name/rename', 'Rename/move inside a template (body: from, to)', async (event, p) => {
     const { dir, ref } = tref(p)
     const b = await body<{ from: string; to: string }>(event)
-    const from = safePath(dir, str(b.from, 'from', 500)), to = safePath(dir, str(b.to, 'to', 500))
+    const toRel = checkNewPath(str(b.to, 'to', 500), 'to')
+    noSecret(toRel)
+    const from = safePath(dir, str(b.from, 'from', 500)), to = safePath(dir, toRel)
+    if (from === realpathSync(dir)) throw createError({ statusCode: 400, statusMessage: 'the template folder itself cannot be moved' })
     if (!existsSync(from)) throw createError({ statusCode: 404, statusMessage: 'not found' })
     if (existsSync(to)) throw createError({ statusCode: 409, statusMessage: 'target exists' })
+    if (to.startsWith(from + sep)) throw createError({ statusCode: 400, statusMessage: 'a folder cannot be moved into itself' })
     mkdirSync(join(to, '..'), { recursive: true })
     renameSync(from, to)
     audit(actorOf(event), 'template.rename', ref, b)
@@ -255,11 +263,13 @@ export function registerCloudRoutes (): void {
     try {
       if (mode === 'file') {
         const name = String(q.name || '')
-        if (!/^[\w][\w.\- ]{0,120}$/.test(name)) throw createError({ statusCode: 400, statusMessage: 'name: file name' })
-        noSecret(`${rel}/${name}`)
-        const target = safePath(dir, rel ? `${rel}/${name}` : name)
+        if (/[/\\]/.test(name)) throw createError({ statusCode: 400, statusMessage: 'name: file name' })
+        const relFile = checkNewPath(rel ? `${rel}/${name}` : name, 'name')
+        noSecret(relFile)
+        const target = safePath(dir, relFile)
+        if (existsSync(target) && !lstatSync(target).isFile()) throw createError({ statusCode: 409, statusMessage: 'a folder with this name exists' })
         mkdirSync(join(target, '..'), { recursive: true })
-        if (existsSync(target)) backupTemplatePath(ref, rel ? `${rel}/${name}` : name)
+        if (existsSync(target)) backupTemplatePath(ref, relFile)
         renameSync(up.file, target)
         audit(actorOf(event), 'template.upload', ref, { path: rel, name, bytes: up.bytes })
         return { ok: true, bytes: up.bytes }

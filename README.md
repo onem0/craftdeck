@@ -59,7 +59,8 @@ reload.
   `config.yml`. Actions with parameter forms, status values and tables, key-value store per scope, network events,
   channels, sending players.
 - **Panel** – dashboard, cloud view, per-server console (live), logs, players, `server.properties` form with
-  explanations, file editor (backups before every write), JVM and CPU priorities, plugin management with Modrinth
+  explanations, file manager and editor (upload of files and folders, YAML editor that keeps comments, backups
+  before every write and delete), JVM and CPU priorities, plugin management with Modrinth
   (sha512) and update checks, worlds (gamerules, border, new/switch/archive), modules (generic pages rendered from
   plugin schemas), automation (date/time or cron → commands, broadcasts, restarts, module actions), audit log.
   Works on phones, dark mode.

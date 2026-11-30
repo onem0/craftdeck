@@ -37,6 +37,10 @@ craftdeck controls game servers – whoever can use it can run console commands.
 - **Files:** only inside registered server directories, resolved with `realpath` (no `..`, no symlinks pointing
   outside), only text/config files, max 2 MB. Every write makes a backup in `~/.craftdeck/backups/files/…` first.
   `forwarding.secret`, `*.env` files and `.craftdeck/service.json` cannot be read or downloaded through the panel.
+  The file manager (upload, new folder, rename, delete) works under the same rules: secret files cannot be
+  uploaded, renamed or deleted, the server directory itself cannot be deleted or moved, a replaced file is backed up
+  first, and a deleted file or folder is moved to `~/.craftdeck/backups/files/<server>/` instead of being removed.
+  The world of a running server cannot be deleted or moved. A folder downloaded as ZIP leaves out secret files.
 - **Templates** never contain secrets: copying a server into a template skips `*.env`, `forwarding.secret` and
   `.craftdeck/`, uploads with such names are refused, and ZIP/world uploads are unpacked zip-slip safe with size and
   entry limits.

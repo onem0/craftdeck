@@ -30,7 +30,22 @@ const en = {
   console: { placeholder: 'Command (without /) …', send: 'Send', paused: 'paused', follow: 'Follow', clear: 'Clear', rcon: 'Output', viaConsole: 'Commands go to the server console; the output appears in the log.' },
   players: { online: 'Online', kick: 'Kick', ban: 'Ban', pardon: 'Pardon', op: 'Make op', deop: 'Remove op', whitelistAdd: 'Add to whitelist', whitelistRemove: 'Remove from whitelist', gamemode: 'Game mode', reason: 'Reason', ops: 'Operators', whitelist: 'Whitelist', banned: 'Banned', whitelistOn: 'Whitelist enabled', network: 'Whole network (Velocity)', name: 'Player name' },
   props: { search: 'Search setting …', unknownKeys: 'Other entries', saveHint: 'Saved. Restart the server for it to take effect.', categories: { network: 'Network', gameplay: 'Gameplay', world: 'World', players: 'Players', performance: 'Performance', security: 'Security', other: 'Other' } },
-  files: { up: 'Up', editing: 'Editing', notEditable: 'Not editable in the editor', saved: 'Saved (backup created)', download: 'Download', size: 'Size', modified: 'Modified', unsaved: 'Unsaved changes' },
+  files: {
+    up: 'Up', editing: 'Editing', notEditable: 'Not editable in the editor', saved: 'Saved (backup created)', download: 'Download', size: 'Size', modified: 'Modified', unsaved: 'Unsaved changes',
+    yamlEditor: 'YAML editor', discard: 'Discard changes', newFolder: 'New folder', newFile: 'New file', upload: 'Upload files', uploadFolder: 'Upload folder', refresh: 'Refresh',
+    rename: 'Rename', delete: 'Delete', name: 'Name', selected: '{n} selected', selectAll: 'Select all', empty: 'This folder is empty',
+    deleteConfirm: 'Delete {n} item(s)? They are moved to the panel backups, not deleted for good.', deleted: '{n} item(s) deleted (kept in the backups)',
+    uploading: 'Uploading {i}/{n}: {name}', uploaded: '{n} file(s) uploaded', uploadFailed: '{n} file(s) failed', replaceConfirm: 'These already exist and will be replaced (the old files are backed up): {names}. Continue?',
+    dropHere: 'Drop files or folders to upload them into {path}', root: 'the top folder', newFileHint: 'Only text files (.yml, .json, .txt, …) can be created here'
+  },
+  yaml: {
+    search: 'Search key or value …', expandAll: 'Expand all', collapseAll: 'Collapse all', undo: 'Undo', header: 'Comment at the top of the file',
+    parseError: 'The file is not valid YAML – the YAML editor cannot show it', line: 'line {n}', editAsText: 'Edit as text', multiDoc: 'Files with several YAML documents (---) can only be edited as text',
+    empty: 'The file is empty.', noMatch: 'Nothing found', addKey: 'Add key', addItem: 'Add item', remove: 'Remove', keyName: 'Key',
+    types: { text: 'Text', number: 'Number', bool: 'On/Off', list: 'List', section: 'Section' },
+    reformatted: 'This change could not be made in place – the file was rewritten by the YAML library (formatting may differ).', readonly: 'Shown only – edit this value as text',
+    invalidNumber: 'Not a number'
+  },
   jvm: { title: 'Java (start.sh)', xms: 'Initial RAM (-Xms)', xmx: 'Max RAM (-Xmx)', flags: 'Other JVM flags', line: 'Start line', cpuTitle: 'CPU & priority', cpus: 'CPU cores (taskset)', cpusHint: 'e.g. 0,1 or 2-3, empty = all', weight: 'CPU weight (1–10000)', memoryLow: 'RAM protection (MemoryLow)', now: 'Current', apply: 'Apply', applyAll: 'Apply all priorities' },
   plugins: { installed: 'Installed', search: 'Search Modrinth', upload: 'Upload jar', enable: 'Enable', disable: 'Disable', remove: 'Remove', install: 'Install', checkUpdates: 'Check for updates', update: 'Update', updateAvailable: 'Update available', upToDate: 'up to date', notOnModrinth: 'not on Modrinth', config: 'Configuration', fits: 'Fitting for {v}', downloads: 'downloads', removeConfirm: 'Remove {name}? The jar is moved to ~/.craftdeck/backups.', deps: 'Required dependencies are installed too.' },
   worlds: { level: 'Active world', dimensions: 'Dimensions', size: 'Size', gamerules: 'Gamerules', loadRules: 'Load gamerules', border: 'World border', borderSize: 'Diameter', time: 'Time', weather: 'Weather', radius: 'Radius', shape: 'Shape', center: 'Centre', progress: 'Progress', start: 'Start', pause: 'Pause', continue: 'Continue', cancel: 'Cancel', paused: 'paused/cancelled', nether: 'Nether', end: 'End', openIt: 'Open', closeIt: 'Close', newWorld: 'New world', seed: 'Seed', type: 'World type', generator: 'Generator settings (JSON)', archiveOld: 'Archive an existing world with the same name', folders: 'World folders', switch: 'Activate', archive: 'Archive', mustStop: 'The server must be stopped for this.', worldName: 'World name' },

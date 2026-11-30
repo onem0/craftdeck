@@ -56,7 +56,11 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `GET` | `/api/v1/servers/:id/files` | List a directory inside the server (query: path) |
 | `GET` | `/api/v1/servers/:id/file` | Read a text file (query: path) |
 | `PUT` | `/api/v1/servers/:id/file` | Write a text file (body: path, content, expectedMtime) – backup is made first |
-| `GET` | `/api/v1/servers/:id/download` | Download a file from the server directory (query: path) |
+| `POST` | `/api/v1/servers/:id/mkdir` | Create a folder (body: path) |
+| `POST` | `/api/v1/servers/:id/delete` | Delete a file or folder (body: path) – it is moved to ~/.craftdeck/backups/files |
+| `POST` | `/api/v1/servers/:id/rename` | Rename or move a file or folder (body: from, to) |
+| `PUT` | `/api/v1/servers/:id/upload` | Upload a file: raw body; query path (folder), name – an existing file is backed up first |
+| `GET` | `/api/v1/servers/:id/download` | Download a file, or a folder as ZIP, from the server directory (query: path) |
 | `PUT` | `/api/v1/servers/:id/jvm` | JVM settings in start.sh (body: xms, xmx, flags[]) – restart needed |
 | `PUT` | `/api/v1/servers/:id/priority` | CPU cores / weight / MemoryLow (body: cpus, weight, memoryLow) – applied immediately |
 | `POST` | `/api/v1/priority/apply` | Apply all CPU/RAM priorities (servers and extra tmux sessions) |
