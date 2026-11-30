@@ -76,6 +76,15 @@ craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1
   cloud template world <group/name> <world.zip> [--name world]       world upload with level.dat/version check
   cloud template download <group/name> <out.zip> [--path P] | rm <group/name> <path> | mkdir <group/name> <path>
   cloud template modrinth <group/name> <project> [--version ID] [--mc 26.3]
+  mcp status | on | off                    MCP server at /mcp for AI assistants (docs/mcp.md): on/off, endpoints, tokens
+  mcp permissions                          what a token can be allowed: permission ids, risk, limits, tools
+  mcp token list | show <token>            <token> = name or id
+  mcp token create <name> --allow PERM[=TARGET,...] [--allow ...] [--commands "say *;list"] [--paths "plugins/X;server.properties"]
+                   [--perms JSON] [--expires ISO] [--disabled]     prints the token once
+  mcp token set <token> [--allow ... | --perms JSON] [--name N] [--expires ISO|never] [--enable|--disable]
+                                           --allow/--perms replace all permissions of the token
+  mcp token regenerate <token> | delete <token>
+                                           e.g. --allow player.whitelist.add=main,lobby-* --allow server.command=main --commands "say *;list"
   rules list | show <id> | enable|disable|run|delete <id>
   rules add --name N (--at ISO | --cron "0 4 * * *") --action '{"type":"broadcast","message":"Hi"}' [--action ...] [--enabled] [--no-catch-up]
                                            actions: command {server,command} | broadcast {message} | start|stop|restart {server}

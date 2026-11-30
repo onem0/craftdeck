@@ -28,6 +28,12 @@ craftdeck controls game servers – whoever can use it can run console commands.
 - **Service tokens:** every service gets its own random token in `.craftdeck/service.json` (mode 600) on every start;
   the node only stores its sha256 hash. Service tokens are accepted on `/api/v1/sdk/*` only – a service can never
   call the admin API. What a service may do there is described in the [trust model](concepts.md#trust-model).
+- **MCP tokens:** the MCP server at `/mcp` (off by default) only accepts MCP tokens – never the API token or a browser
+  session – and MCP tokens are refused everywhere else. Each token has its own permissions (one per tool, optionally
+  limited to servers, tasks, modules, command and path patterns); a tool it may not use is not even listed. Only the
+  sha256 hash is stored; tokens can expire and be disabled, regenerated or deleted. Refused calls are audited as
+  `mcp.denied`. Writing files, plugins, JVM flags, templates, settings, tokens and updates are not available through
+  MCP. See [mcp.md](mcp.md).
 - **Module ownership:** a module id is bound to the task that registered it first (stored on the node). Services of
   other tasks cannot take it over; an admin has to add their task as a provider.
 - **Security headers:** `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, same-origin COOP/CORP.

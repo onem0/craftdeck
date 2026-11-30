@@ -2,6 +2,29 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **MCP server** at `/mcp` (Model Context Protocol, Streamable HTTP) for AI assistants and tools – off by default,
+  switched on in the panel (**MCP**), with `craftdeck mcp on` or `PUT /api/v1/mcp`. See docs/mcp.md.
+  - **Tokens** (`Authorization: Bearer cdm_…`), as many as you like, each with a name, its own permissions, an
+    optional expiry; disable, regenerate or delete them at any time. Only the sha256 hash is stored, the token is
+    shown once. The panel shows when and from where each token was last used.
+  - **One permission per tool** (39 of them, 46 tools): overview, players, cloud, audit log; start/stop/restart, logs, console
+    commands, broadcast; whitelist add and remove (separately), whitelist on/off, kick, ban, pardon, op, deop, game
+    mode, send; launch services, min/max services, maintenance on/off; worlds, gamerules, time/weather; module
+    settings and actions; automation rules; LuckPerms groups of players; reading files.
+  - **Limits per permission:** servers (`main`, `lobby-*`, `task:Lobby`, `group:lobby`), tasks, maintenance targets,
+    modules and `module/action`, rules, LuckPerms groups, send destinations; console commands only by patterns
+    (`say *`, `list`, `whitelist add *`); files only by paths, secret files never, credential values masked.
+  - A tool a token may not use is not listed and cannot be called; refusals are audited as `mcp.denied`. Changes go
+    through the normal API and are audited with source `mcp` and actor `mcp:<token name>`.
+  - Panel page **MCP** (switch, endpoints, tokens, a permission editor with risk levels, limits, suggestions and
+    presets, the token with ready-made client configs), `craftdeck mcp …`, `GET/PUT /api/v1/mcp`,
+    `/api/v1/mcp/tokens…`.
+  - Not available through MCP on purpose: writing files, plugins, JVM flags, templates, settings, tokens, updates.
+    `/cloud exec mcp …` is refused in game.
+
 ## [0.5.1] – 2026-11-30
 
 ### Added

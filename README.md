@@ -66,6 +66,10 @@ reload.
   (sha512) and update checks, worlds (gamerules, border, new/switch/archive), modules (generic pages rendered from
   plugin schemas), automation (date/time or cron → commands, broadcasts, restarts, module actions), audit log.
   Works on phones, dark mode.
+- **MCP server** – AI assistants (Claude, IDEs, your own bots) connect to `/mcp` with a token. Every tool is its own
+  permission – e.g. *add to whitelist* without *remove from whitelist* – and can be limited to servers, tasks,
+  modules, LuckPerms groups, console command patterns or files; tokens expire, can be disabled, and every call is in
+  the audit log. Off by default ([docs/mcp.md](docs/mcp.md)).
 - **CLI and API** – everything the panel does, scriptable (`craftdeck help`, [docs/cli.md](docs/cli.md),
   [docs/api.md](docs/api.md)).
 - **Safe by default** – binds to 127.0.0.1 unless you choose interfaces (LAN, Tailscale), IP allowlist, Host header
@@ -124,6 +128,7 @@ See [docs/updates.md](docs/updates.md).
 - [Plugin SDK](docs/sdk.md) – settings API, actions, status, kv, events, connect guards
 - [Permissions](docs/permissions.md) – LuckPerms on every service, storage, groups/players/nodes, check across services
 - [Proxy](docs/proxy.md) – server list variants, tab list, maintenance, placeholders
+- [MCP server](docs/mcp.md) – tokens with per-tool permissions for AI assistants, limits, connecting clients
 - [In-game commands](docs/commands.md) – `/cloud`: sub commands, permissions, exec allowlist, security
 - [Updates](docs/updates.md) – channels, what happens on an update, rollback, bridges, program vs. network folder
 - [CLI](docs/cli.md) · [HTTP API](docs/api.md) · [Security](docs/security.md) · [Development](docs/development.md)
@@ -141,10 +146,11 @@ See [docs/updates.md](docs/updates.md).
 | `cloud.nodes[]` / `cloud.groups[]` / `cloud.tasks[]` | the cloud: see [concepts](docs/concepts.md) |
 | `extraPriority[]` | other tmux sessions that should get less CPU (e.g. a heavy background job) |
 | `updates` | update channel and settings, see [docs/updates.md](docs/updates.md) |
+| `mcp.enabled` | MCP server at `/mcp` on/off (tokens are in the database), see [docs/mcp.md](docs/mcp.md) |
 
 Paths inside the network folder are stored relative to it, so the folder can be moved as a whole.
 
-Module settings, key-value entries, rules, sessions and the audit log are in `~/.craftdeck/data/craftdeck.db`
+Module settings, key-value entries, rules, sessions, MCP tokens (hashed) and the audit log are in `~/.craftdeck/data/craftdeck.db`
 (SQLite), templates in `~/.craftdeck/templates/`, services in `~/.craftdeck/services/`.
 
 ## License

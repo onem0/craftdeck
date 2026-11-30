@@ -57,6 +57,8 @@ services get the Paper bridge.
 | `node test/screenshots.mjs http://127.0.0.1:8421 docs/screenshots` | README screenshots (personal data is replaced before the shot) |
 | `node --experimental-strip-types --no-warnings test/unit/yaml-edit.ts [folder with .yml files]` | the edits of the panel's YAML editor change only the edited spot (comments, quoting, indentation stay), SnakeYAML booleans, CRLF; with a folder also every key, value and list of real config files |
 | `node --experimental-strip-types --no-warnings test/unit/exec-policy.ts` | which CLI commands `/cloud exec` may run in game |
+| `node --experimental-strip-types --no-warnings test/unit/mcp-policy.ts` | MCP token permissions: validation of what the panel sends, server/task/module/rule limits, console command patterns, path patterns, masked credentials |
+| `CRAFTDECK_HOME=<test home> node test/mcp-test.mjs [server] [other-server]` | the MCP server end to end as a client: on/off, which tokens are accepted where, the protocol (initialize, notifications, batches, errors), tools per token, refused tools/servers/commands/files (and their audit entries), start/stop with jobs, whitelist add/remove on a real server, masked credentials, changed and regenerated tokens |
 | `node --experimental-strip-types --no-warnings test/unit/software.ts` | memory sizes the node and the panel accept (`512M`, `2g`, `1536 MB` …), the server software registry (proxy support, bridge, plugins/mods per type) |
 
 `mctest.py` speaks just enough of the protocol for these tests (login, configuration, play: chat, commands, entity

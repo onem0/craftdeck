@@ -11,6 +11,9 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
   password is enabled, the session cookie from `POST /api/v1/auth/login`.
 - Services (bridge plugins): their own service token from `.craftdeck/service.json`; accepted only on `/api/v1/sdk/*`
   (see [SDK](sdk.md) and the [trust model](concepts.md#trust-model)).
+- MCP clients (AI assistants): an MCP token with its own permissions, accepted only on the MCP endpoint `/mcp` – not
+  on `/api/v1` ([mcp.md](mcp.md)). Their changes appear in the audit log with source `mcp` and actor
+  `mcp:<token name>`.
 
 **Conventions**
 - JSON in, JSON out. Errors: `{ "statusCode": 4xx/5xx, "statusMessage": "…" }`.
@@ -169,4 +172,10 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `PUT` | `/api/v1/updates/settings` | Update settings (body: channel, repo, repoUrl, apiBase, sourceDir, branch, intervalMinutes, autoInstall, window, prerelease, keep, skip) |
 | `GET` | `/api/v1/updates/bridges` | Bridge plugin of every service compared with the one this craftdeck version ships |
 | `POST` | `/api/v1/updates/bridges/:id` | Update the bridge of a service (body: mode now\|on-restart\|cancel, warnSeconds) – "now" restarts it with the usual warning (job) |
+| `GET` | `/api/v1/mcp` | MCP server: on/off, endpoint URLs, the permission catalogue (with tools), tokens (without secrets), known targets |
+| `PUT` | `/api/v1/mcp` | Switch the MCP server on or off (body: enabled) |
+| `POST` | `/api/v1/mcp/tokens` | Create an MCP token (body: name, permissions {id: {targets?, commands?, paths?}}, expires?, enabled?) – the token is returned once |
+| `PUT` | `/api/v1/mcp/tokens/:id` | Change an MCP token (body: name, permissions, expires, enabled) – applies to its next request |
+| `POST` | `/api/v1/mcp/tokens/:id/regenerate` | New secret for an MCP token (same permissions; the old one stops working) – returned once |
+| `DELETE` | `/api/v1/mcp/tokens/:id` | Delete an MCP token (it stops working at once) |
 | `POST` | `/api/v1/updates/rolling/:task` | Replace the dynamic services of a task that run an outdated bridge (empty first, new service before the old one stops; body: warnSeconds) (job) |

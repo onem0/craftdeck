@@ -91,6 +91,7 @@ what runs on the machine, or change the program:
 | Refused | Why |
 |---|---|
 | `password`, `token`, `settings`, `panel-restart` | panel password, API token, bind addresses/allowlist; a restart would end the command |
+| `mcp` | MCP server and its tokens ([mcp.md](mcp.md)) |
 | `api` | raw API access would bypass this list |
 | `setup` | first-run setup (EULA, interactive) |
 | `file`, `server props`, `server set-prop` | server files hold secrets (RCON password in `server.properties`) |
