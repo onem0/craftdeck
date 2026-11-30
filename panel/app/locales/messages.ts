@@ -10,7 +10,7 @@ const en = {
     restartRequired: 'Restart needed for the change to take effect', players: 'Players', version: 'Version', unknown: 'unknown', enabled: 'enabled', disabled: 'disabled',
     open: 'open', closed: 'closed', raw: 'Raw', form: 'Form', back: 'Back', next: 'Next', create: 'Create', server: 'Server', all: 'All'
   },
-  nav: { dashboard: 'Dashboard', cloud: 'Cloud', servers: 'Servers', modules: 'Modules', automation: 'Automation', audit: 'Audit log', settings: 'Settings', updates: 'Updates', proxy: 'Proxy', permissions: 'Permissions', logout: 'Log out' },
+  nav: { dashboard: 'Dashboard', cloud: 'Cloud', servers: 'Servers', modules: 'Modules', automation: 'Automation', mcp: 'MCP', audit: 'Audit log', settings: 'Settings', updates: 'Updates', proxy: 'Proxy', permissions: 'Permissions', logout: 'Log out' },
   login: { title: 'Log in', password: 'Password', submit: 'Log in', wrong: 'Wrong password' },
   dashboard: {
     services: 'Services running',
@@ -147,6 +147,27 @@ const en = {
     tablistEnabled: 'Set header and footer', headerFrames: 'Header frames', footerFrames: 'Footer frames', framesHint: 'Several frames are shown in turn: separate them with a line "---".',
     interval: 'Milliseconds per frame', perGroup: 'Per group (JSON)', perGroupHint: '{"lobby": {"header": ["…"], "footer": ["…"]}} – players on services of that group see these.',
     preview: 'Preview', placeholdersHint: 'Write {name} in any text above. Built-in ones, and the ones plugins provide through the SDK:', fromPlugins: 'From plugins', currentValue: 'Current value'
+  },
+  mcp: {
+    title: 'MCP server', on: 'on', off: 'off', server: 'MCP server', enable: 'MCP server on',
+    enableHint: 'AI assistants and tools that speak the Model Context Protocol (Claude, IDEs, bots) connect to /mcp with a token. Each token can only use the tools you allow it below – nothing else.',
+    offHint: 'While it is off, /mcp answers 404 and no token works.', endpoints: 'Endpoint', endpointHint: 'Streamable HTTP, header Authorization: Bearer <token>. Only from the allowed networks of the panel (Settings → Access).',
+    tokens: 'Tokens', newToken: 'New token', noTokens: 'No token yet. Create one per assistant or tool and give it only what it needs.',
+    name: 'Name', expires: 'Expires', never: 'never', expired: 'expired', lastUsed: 'Last used', from: 'from', permissions: 'Permissions', tools: 'tools', noPermissions: 'no permissions – it can only see get_my_permissions',
+    edit: 'Edit token', disable: 'Disable', enableToken: 'Enable', regenerate: 'New secret', delete: 'Delete',
+    deleteConfirm: 'Delete the token "{name}"? Clients that use it lose access at once.', regenerateConfirm: 'Create a new secret for "{name}"? The old one stops working at once; the permissions stay.',
+    enabled: 'Enabled', expiresHint: 'empty = never', presets: 'Start from', presetRead: 'Read only', presetModeration: 'Moderation', presetOps: 'Operations', presetNone: 'Nothing',
+    all: 'all', limitTo: 'Only for', limitHint: 'empty = all', suggestions: 'add', commands: 'Allowed commands (one pattern per line)', commandsHint: '* = any text. E.g. "say *", "list", "whitelist add *". Every command must match one pattern as a whole – "*" alone allows every command.',
+    paths: 'Readable paths (one per line)', pathsHint: 'A file or folder (everything below it), * within a name, ** for any folders. Empty = all files; secret files are never readable.',
+    risk: { read: 'read', change: 'change', high: 'high risk' }, summary: '{p} permission(s) · {n} tool(s)',
+    secretTitle: 'Token for "{name}"', secretHint: 'Copy it now – it is shown only once. Only its hash is stored.', copy: 'Copy', copied: 'Copied',
+    configClaude: 'Claude Code', configJson: 'Other clients (JSON config)', save: 'Save', create: 'Create token', groupAll: 'all in this section',
+    scopes: {
+      servers: 'Server ids, globs, task:NAME or group:NAME – e.g. main, lobby-*, task:Lobby',
+      tasks: 'Task names, e.g. Lobby', maintenance: 'network, group:NAME, task:NAME', modules: 'Module ids', actions: 'module/action or a module id – e.g. shop/reload',
+      rules: 'Rule ids or names', lpgroups: 'LuckPerms groups, e.g. vip, builder', destinations: 'group:NAME, service:NAME'
+    },
+    deniedHint: 'Refused calls are written to the audit log as mcp.denied.'
   },
   audit: { title: 'Audit log', when: 'Time', who: 'Who', action: 'Action', target: 'Target', more: 'Load older', search: 'Search …' },
   settings: { title: 'Settings', detected: 'Detected', password: 'Password (optional)', passwordOn: 'Password protection enabled', passwordOff: 'No password – access only from LAN/Tailscale (allowlist).', setPassword: 'Set password', newPassword: 'New password (at least 8 characters)', disablePassword: 'Remove password', access: 'Access', port: 'Port', bind: 'Bind (IPs or interfaces)', resolved: 'Current', allowlist: 'IP allowlist (CIDR)', hosts: 'Allowed host names', restartPanel: 'Restart panel', restartHint: 'Bind/port/allowlist apply after a panel restart. Minecraft servers keep running.', token: 'API token (CLI)', tokenHint: 'Stored in {file} (mode 600). Creating a new one invalidates the old one.', rotate: 'Create new', language: 'Language', defaultLang: 'Default panel language', timezone: 'Time zone', stopWarning: 'Default warning time (s)', stopMessage: 'Stop announcement', restartMessage: 'Restart announcement', messageHint: '{server} = name, {seconds} = time left', extra: 'Other tmux sessions (priority)', extraHint: 'e.g. a heavy background job with a low weight. Cores empty = all.', session: 'Session', label: 'Label', oom: 'oom_score_adj' }

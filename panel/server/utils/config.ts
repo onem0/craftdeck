@@ -170,6 +170,7 @@ export interface PanelConfig {
   updates: UpdateConfig
   permissions?: PermissionsConfig
   setup?: SetupState
+  mcp: { enabled: boolean } // MCP server at /mcp (tokens and their permissions are in the database)
   integrations: {
   }
   network: {
@@ -214,6 +215,7 @@ function defaults (): PanelConfig {
     extraPriority: [],
     cloud: defaultCloud(),
     updates: defaultUpdates(),
+    mcp: { enabled: false },
     integrations: {},
     network: { defaultStopWarningSeconds: 60, newServerBaseDir: homedir(), portRangeStart: 25566 }
   }
@@ -266,7 +268,8 @@ export function getConfig (): PanelConfig {
     servers: raw.servers || [],
     extraPriority: raw.extraPriority || [],
     cloud: { ...d.cloud, ...(raw.cloud || {}) },
-    updates: { ...d.updates, ...(raw.updates || {}) }
+    updates: { ...d.updates, ...(raw.updates || {}) },
+    mcp: { ...d.mcp, ...(raw.mcp || {}) }
   }
   return cached
 }

@@ -114,7 +114,7 @@ const CLI_ALIASES: Record<string, string> = { plugins: 'plugin', modules: 'modul
 
 /**
  * What /cloud exec may run: per CLI command its allowed sub commands ('*' = all). Not here, on purpose
- * (docs/commands.md): password, token, settings, panel-restart, api (raw access would bypass this list), setup,
+ * (docs/commands.md): password, token, mcp (tokens), settings, panel-restart, api (raw access would bypass this list), setup,
  * file (server files hold secrets, e.g. the RCON password), kv; server props|set-prop (RCON password), jvm (JVM flags
  * run code on the machine), create|register|unregister|remove; plugin install|upload and cloud template modrinth
  * (new plugin code); cloud node (folders, addresses); cloud template put|upload|unzip|world|download (files of the

@@ -11,6 +11,7 @@ import { registerUpdateRoutes } from '../../api-routes/updates'
 import { registerSetupRoutes } from '../../api-routes/setup'
 import { registerPermissionRoutes } from '../../api-routes/permissions'
 import { registerProxyRoutes } from '../../api-routes/proxy'
+import { registerMcpRoutes } from '../../api-routes/mcp'
 
 if (!routeTable.length) {
   registerCoreRoutes()
@@ -25,6 +26,7 @@ if (!routeTable.length) {
   registerSetupRoutes()
   registerPermissionRoutes()
   registerProxyRoutes()
+  registerMcpRoutes()
 }
 
 export default defineEventHandler(async (event) => {

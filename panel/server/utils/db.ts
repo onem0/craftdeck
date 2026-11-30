@@ -47,7 +47,21 @@ const MIGRATIONS: string[] = [
    CREATE TABLE IF NOT EXISTS service_tokens (service TEXT PRIMARY KEY, hash TEXT NOT NULL, created TEXT NOT NULL);`,
   // which tasks (or task-less services) may provide a module: JSON array of "task:<name>" / "service:<id>";
   // NULL = not bound yet (bound to the first provider that registers it)
-  `ALTER TABLE modules ADD COLUMN providers TEXT;`
+  `ALTER TABLE modules ADD COLUMN providers TEXT;`,
+  // MCP server: tokens with their own permissions (only the sha256 hash of the token is stored)
+  `CREATE TABLE IF NOT EXISTS mcp_tokens (
+     id TEXT PRIMARY KEY,
+     name TEXT NOT NULL,
+     hash TEXT NOT NULL UNIQUE,
+     prefix TEXT NOT NULL,
+     enabled INTEGER NOT NULL DEFAULT 1,
+     permissions TEXT NOT NULL, -- JSON: {permission: {targets?, commands?, paths?}}
+     expires TEXT,
+     created TEXT NOT NULL,
+     updated TEXT NOT NULL,
+     last_used TEXT,
+     last_ip TEXT
+   );`
 ]
 
 export function useDb (): DatabaseSync {

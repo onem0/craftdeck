@@ -19,6 +19,7 @@ for (let i = 0; i < argv.length; i++) {
     else if (argv[i + 1] !== undefined && !argv[i + 1].startsWith('--')) flags[k] = argv[++i]
     else flags[k] = true
     if (k === 'action') (flags.actions ||= []).push(flags[k])
+    if (k === 'allow') (flags.allows ||= []).push(flags[k])
   } else args.push(a)
 }
 const JSON_OUT = !!flags.json
@@ -168,6 +169,15 @@ const HELP = `craftdeck – manage the Minecraft network (panel CLI, talks to ${
   cloud template world <group/name> <world.zip> [--name world]       world upload with level.dat/version check
   cloud template download <group/name> <out.zip> [--path P] | rm <group/name> <path> | mkdir <group/name> <path>
   cloud template modrinth <group/name> <project> [--version ID] [--mc 26.3]
+  mcp status | on | off                    MCP server at /mcp for AI assistants (docs/mcp.md): on/off, endpoints, tokens
+  mcp permissions                          what a token can be allowed: permission ids, risk, limits, tools
+  mcp token list | show <token>            <token> = name or id
+  mcp token create <name> --allow PERM[=TARGET,...] [--allow ...] [--commands "say *;list"] [--paths "plugins/X;server.properties"]
+                   [--perms JSON] [--expires ISO] [--disabled]     prints the token once
+  mcp token set <token> [--allow ... | --perms JSON] [--name N] [--expires ISO|never] [--enable|--disable]
+                                           --allow/--perms replace all permissions of the token
+  mcp token regenerate <token> | delete <token>
+                                           e.g. --allow player.whitelist.add=main,lobby-* --allow server.command=main --commands "say *;list"
   rules list | show <id> | enable|disable|run|delete <id>
   rules add --name N (--at ISO | --cron "0 4 * * *") --action '{"type":"broadcast","message":"Hi"}' [--action ...] [--enabled] [--no-catch-up]
                                            actions: command {server,command} | broadcast {message} | start|stop|restart {server}
@@ -284,6 +294,7 @@ async function main () {
     case 'setup': return setupCmd(c, r)
     case 'perms': case 'permissions': return permsCmd(c, r)
     case 'proxy': return proxyCmd(c, r)
+    case 'mcp': return mcpCmd(c, r)
     case 'routes': return out(await get('/routes'), rs => rs.forEach(x => console.log(`${x.method.padEnd(6)} ${x.path.padEnd(52)} ${x.summary}`)))
   }
   die(`unknown command – craftdeck help`)
@@ -717,6 +728,80 @@ async function proxyCmd (c, r) {
     case 'placeholders': return out(await get('/proxy/placeholders'), p => { console.log('built-in: ' + p.builtin.map(x => `{${x}}`).join(' ')); for (const [k, v] of Object.entries(p.network)) console.log(`{${k}} = ${v}`) })
     default: die('craftdeck proxy get|set key=value ...|placeholders')
   }
+}
+
+/** --allow PERM[=targets] (repeatable), --commands "a;b" (server.command), --paths "a;b" (files.read) or --perms JSON. */
+function mcpPermissions () {
+  if (flags.perms) { try { return JSON.parse(flags.perms) } catch (e) { die(`--perms: ${e.message}`) } }
+  if (!flags.allows) return undefined
+  const split = v => String(v).split(';').map(x => x.trim()).filter(Boolean)
+  const perms = {}
+  for (const a of flags.allows) {
+    if (a === true) die('--allow needs a permission (craftdeck mcp permissions)')
+    const i = a.indexOf('=')
+    const id = i < 0 ? a : a.slice(0, i)
+    const g = {}
+    if (i > 0) g.targets = a.slice(i + 1).split(',').map(x => x.trim()).filter(Boolean)
+    if (id === 'server.command') g.commands = flags.commands ? split(flags.commands) : die('server.command needs --commands "say *;list" (patterns, ";" between them)')
+    if (id === 'files.read' && flags.paths) g.paths = split(flags.paths)
+    perms[id] = g
+  }
+  return perms
+}
+
+function printSecret (t, endpoints) {
+  const url = (endpoints || []).find(u => !u.includes('127.0.0.1')) || (endpoints || [])[0] || `${BASE}/mcp`
+  if (JSON_OUT) return console.log(JSON.stringify(t, null, 2))
+  console.log(`token for "${t.name}" (shown only once):\n\n  ${t.secret}\n`)
+  console.log(`${t.tools.length} tools: ${t.tools.join(', ')}\n`)
+  console.log(`Claude Code:\n  claude mcp add --transport http craftdeck ${url} --header "Authorization: Bearer ${t.secret}"`)
+}
+
+async function mcpCmd (c, r) {
+  const info = () => get('/mcp')
+  const find = async (ref) => {
+    const d = await info()
+    return d.tokens.find(x => x.id === ref || x.name.toLowerCase() === String(ref).toLowerCase()) || die(`unknown MCP token: ${ref}`)
+  }
+  const tokenRow = x => ({ name: x.name, id: x.id, state: x.expired ? 'expired' : x.enabled ? 'enabled' : 'disabled', expires: x.expires || 'never', 'last used': x.lastUsed ? `${x.lastUsed} ${x.lastIp || ''}` : '-', permissions: Object.entries(x.permissions).map(([p, g]) => p + (g.targets ? `=${g.targets.join(',')}` : '')).join(' ') || '-' })
+  switch (c) {
+    case 'status': case undefined: return out(await info(), d => {
+      console.log(`MCP server: ${d.enabled ? 'on' : 'off'}`)
+      for (const u of d.endpoints) console.log(`  ${u}`)
+      console.log('')
+      if (d.tokens.length) table(d.tokens.map(tokenRow), ['name', 'id', 'state', 'expires', 'last used', 'permissions'])
+      else console.log('no tokens – craftdeck mcp token create <name> --allow ...')
+    })
+    case 'on': case 'off': return out(await put('/mcp', { enabled: c === 'on' }), v => console.log(`MCP server ${v.enabled ? 'on' : 'off'}`))
+    case 'permissions': return out((await info()).catalog.permissions, ps => table(ps.map(p => ({ permission: p.id, risk: p.risk, 'limit to': p.scope || '', patterns: p.patterns || '', tools: p.tools.map(x => x.name).join(' ') })), ['permission', 'risk', 'limit to', 'patterns', 'tools']))
+    case 'token': {
+      const [sub, ref] = r
+      switch (sub) {
+        case 'list': case undefined: return out((await info()).tokens, ts => table(ts.map(tokenRow), ['name', 'id', 'state', 'expires', 'last used', 'permissions']))
+        case 'show': return out(await find(need(ref, 'token name or id')))
+        case 'create': {
+          const t = await post('/mcp/tokens', { name: need(ref, 'name'), permissions: mcpPermissions() || {}, expires: flags.expires, enabled: !flags.disabled })
+          return printSecret(t, (await info()).endpoints)
+        }
+        case 'set': {
+          const t = await find(need(ref, 'token name or id'))
+          const b = {}
+          const perms = mcpPermissions()
+          if (perms) b.permissions = perms
+          if (flags.name) b.name = flags.name
+          if (flags.expires) b.expires = flags.expires === 'never' ? null : flags.expires
+          if (flags.enable) b.enabled = true
+          if (flags.disable) b.enabled = false
+          if (!Object.keys(b).length) die('nothing to change: --allow/--perms, --name, --expires, --enable, --disable')
+          return out(await put(`/mcp/tokens/${t.id}`, b), x => table([tokenRow(x)], ['name', 'id', 'state', 'expires', 'last used', 'permissions']))
+        }
+        case 'regenerate': { const t = await find(need(ref, 'token name or id')); return printSecret(await post(`/mcp/tokens/${t.id}/regenerate`), (await info()).endpoints) }
+        case 'delete': { const t = await find(need(ref, 'token name or id')); return out(await del(`/mcp/tokens/${t.id}`), () => console.log(`deleted ${t.name}`)) }
+      }
+      die('craftdeck mcp token list|show|create|set|regenerate|delete')
+    }
+  }
+  die('craftdeck mcp status|on|off|permissions|token ...')
 }
 
 async function rules (c, r) {

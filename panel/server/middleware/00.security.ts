@@ -28,6 +28,19 @@ export default defineEventHandler((event) => {
   const auth = getHeader(event, 'authorization')
   const bearer = auth?.startsWith('Bearer ') ? auth.slice(7).trim() : undefined
 
+  if (path === '/mcp' || path.startsWith('/mcp/')) {
+    // MCP server: only MCP tokens, each with its own permissions (never the API token, never a browser session)
+    if (!cfg.mcp.enabled) throw createError({ statusCode: 404, statusMessage: 'The MCP server is switched off (panel: MCP)' })
+    const token = bearer ? authenticateMcp(bearer, ip) : null
+    if (!token) {
+      setHeader(event, 'www-authenticate', 'Bearer realm="craftdeck"')
+      throw createError({ statusCode: 401, statusMessage: 'MCP token missing, unknown, disabled or expired' })
+    }
+    event.context.craftdeck = { source: 'mcp', ip }
+    event.context.craftdeckMcp = token
+    return
+  }
+
   if (bearer && path.startsWith('/api/v1/sdk/') && !safeEqual(bearer, readToken())) {
     // services (bridge plugins) authenticate with their own token and may only use the SDK routes
     const service = serviceForToken(bearer)
@@ -40,7 +53,7 @@ export default defineEventHandler((event) => {
   if (bearer) {
     if (!safeEqual(bearer, readToken())) throw createError({ statusCode: 401, statusMessage: 'Invalid API token' })
     const client = getHeader(event, 'x-craftdeck-client')
-    event.context.craftdeck = { source: client === 'cli' ? 'cli' : client === 'ingame' ? 'ingame' : 'api', ip }
+    event.context.craftdeck = { source: client === 'cli' || client === 'ingame' || client === 'mcp' ? client : 'api', ip }
     return
   }
 
