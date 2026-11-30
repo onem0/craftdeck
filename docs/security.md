@@ -30,7 +30,10 @@ craftdeck controls game servers – whoever can use it can run console commands.
   call the admin API. What a service may do there is described in the [trust model](concepts.md#trust-model).
 - **MCP tokens:** the MCP server at `/mcp` (off by default) only accepts MCP tokens – never the API token or a browser
   session – and MCP tokens are refused everywhere else. Each token has its own permissions (one per tool, optionally
-  limited to servers, tasks, modules, command and path patterns); a tool it may not use is not even listed. Only the
+  limited to servers, tasks, modules … and by limits on each call: which gamerule and value, which players, game
+  modes, durations, console command and path patterns); a tool it may not use is not even listed. Limits fail closed
+  (a required limit that is missing or permissions that cannot be read allow nothing). Files are opened once and
+  checked on the path of the opened file, so a symlink cannot lead outside the allowed paths. Only the
   sha256 hash is stored; tokens can expire and be disabled, regenerated or deleted. Refused calls are audited as
   `mcp.denied`. Writing files, plugins, JVM flags, templates, settings, tokens and updates are not available through
   MCP. See [mcp.md](mcp.md).

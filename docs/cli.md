@@ -79,12 +79,15 @@ craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1
   mcp status | on | off                    MCP server at /mcp for AI assistants (docs/mcp.md): on/off, endpoints, tokens
   mcp permissions                          what a token can be allowed: permission ids, risk, limits, tools
   mcp token list | show <token>            <token> = name or id
-  mcp token create <name> --allow PERM[=TARGET,...] [--allow ...] [--commands "say *;list"] [--paths "plugins/X;server.properties"]
-                   [--perms JSON] [--expires ISO] [--disabled]     prints the token once
+  mcp token create <name> --allow PERM[=TARGET,...] [--allow ...] [--limit PERM:KEY=VALUE ...] [--perms JSON]
+                   [--expires ISO] [--disabled]                   prints the token once
   mcp token set <token> [--allow ... | --perms JSON] [--name N] [--expires ISO|never] [--enable|--disable]
                                            --allow/--perms replace all permissions of the token
   mcp token regenerate <token> | delete <token>
-                                           e.g. --allow player.whitelist.add=main,lobby-* --allow server.command=main --commands "say *;list"
+       limits (craftdeck mcp permissions): lists with ";" between entries, numbers, true, ranges MIN..MAX, e.g.
+       --allow world.gamerule=main --limit "world.gamerule:changes=keep_inventory;advance_time=false"
+       --allow player.kick --limit "player.kick:protectedPlayers=Owner;Admin*" --limit player.kick:reasonRequired=true
+       --allow server.command=main --commands "say *;list"   (= --limit "server.command:commands=say *;list")
   rules list | show <id> | enable|disable|run|delete <id>
   rules add --name N (--at ISO | --cron "0 4 * * *") --action '{"type":"broadcast","message":"Hi"}' [--action ...] [--enabled] [--no-catch-up]
                                            actions: command {server,command} | broadcast {message} | start|stop|restart {server}

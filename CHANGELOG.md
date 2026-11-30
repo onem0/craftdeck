@@ -2,6 +2,43 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] – 2026-12-01
+
+### Added
+- **Limits for MCP permissions** – on top of the targets (servers, tasks, …), a permission can now restrict what each
+  call does with its arguments (docs/mcp.md#limits). 26 kinds of limits, e.g.:
+  - gamerules: only `keep_inventory`, or only `advance_time=false`; only in some dimensions
+  - players: only some players, never the **protected players** (owners, admins); kick/ban only with a reason
+  - game modes, times and weather, world border size
+  - stop/restart only with at least *N* seconds of warning, or only while nobody is online
+  - min/max services only within a range
+  - module settings only for some keys and scopes
+  - LuckPerms: only some server contexts, only temporary (at most …)
+  - broadcasts only like `[Event] *` and up to a length; logs only some files and up to some lines
+  - console commands and file paths, as before
+  A refusal names the limit and what is allowed (so an assistant can correct itself) and is audited as `mcp.denied`.
+- New MCP permissions and tools: `lp.user.node.set` / `lp.user.node.unset` (`set_player_permission`,
+  `unset_player_permission` – only the nodes you list), `world.border` (`set_world_border`), `get_world_border`,
+  `player.message` (`message_player`, a private message), `plugins.read` (`list_plugins`).
+- The token editor in the panel shows the limits of each permission (patterns, choices, numbers, ranges, switches);
+  `craftdeck mcp token create|set … --limit PERM:KEY=VALUE`; `get_my_permissions` tells the assistant its limits.
+
+### Changed
+- `world.time_weather` is split into `world.time` and `world.weather`; the tool `set_time_weather` into `set_time`
+  and `set_weather`.
+- The permissions of a token in the API are `{targets?, limits?}`; command and path patterns are the limits
+  `commands` and `paths`. The API still accepts the 0.6 form (`commands`/`paths` next to `targets`,
+  `world.time_weather`).
+- **Migration:** tokens of 0.6 keep exactly what they could do (patterns moved into the limits,
+  `world.time_weather` → `world.time` + `world.weather`). They are stored in a new column; after a rollback to 0.6
+  tokens have no permissions (fail closed) instead of misreading the new format – going back to 0.7 restores them,
+  unless they were changed in 0.6 (then what 0.6 stored counts). Database migrations now run in a transaction.
+
+### Fixed
+- `read_file` opens a file once and checks the path of the opened file, so a symlink cannot be swapped between the
+  check and the read; `list_files` lists the folder it checked.
+- The "last used" line of a token showed no space before "from".
+
 ## [0.6.0] – 2026-11-30
 
 ### Added
