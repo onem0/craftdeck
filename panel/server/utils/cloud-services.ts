@@ -208,15 +208,15 @@ export async function prepareService (task: TaskEntry, job: Job): Promise<Server
     const props: Record<string, string> = {}
     for (const g of groups) Object.assign(props, g.properties)
     Object.assign(props, task.properties)
-    const rconPassword = randomBytes(24).toString('base64url')
+    // RCON listens on server-ip: a service that players reach directly (vanilla, all interfaces) gets no RCON – the
+    // panel uses its console instead, so RCON never listens on a public address
+    const rconOn = proxied
     Object.assign(props, {
       // behind the proxy: only reachable on the node address; vanilla services are their own public servers
       'server-ip': proxied && node.address === '127.0.0.1' ? '127.0.0.1' : '',
       'server-port': String(port),
-      'enable-rcon': 'true',
-      'rcon.port': String(rconPort),
-      'rcon.password': rconPassword,
-      'broadcast-rcon-to-ops': 'false',
+      'enable-rcon': rconOn ? 'true' : 'false',
+      ...(rconOn ? { 'rcon.port': String(rconPort), 'rcon.password': randomBytes(24).toString('base64url'), 'broadcast-rcon-to-ops': 'false' } : {}),
       'enable-query': 'false',
       'online-mode': proxied ? 'false' : 'true', // behind Velocity: modern forwarding does the authentication
       ...(proxied ? { 'network-compression-threshold': '-1' } : {})
@@ -233,7 +233,7 @@ export async function prepareService (task: TaskEntry, job: Job): Promise<Server
     const entry: ServerEntry = {
       id, name, type: task.type,
       role: groups.some(g => g.fallback) || task.groups[0] === 'lobby' ? 'lobby' : 'server',
-      dir, tmux: tmuxName(id), port, rconPort, velocityName: proxied ? id : undefined,
+      dir, tmux: tmuxName(id), port, rconPort: rconOn ? rconPort : undefined, velocityName: proxied ? id : undefined,
       autostart: false, priority: task.priority, stopWarningSeconds: task.stopWarningSeconds ?? (dynamic ? 0 : undefined),
       task: task.name, group: task.groups[0], node: node.id, dynamic, desired: 'running',
       createdAt: new Date().toISOString(), mcVersion: task.version
@@ -241,7 +241,7 @@ export async function prepareService (task: TaskEntry, job: Job): Promise<Server
     writeStartSh(entry, task, groups[0])
     updateConfig(c => { c.servers.push(entry) })
     provisionService(entry)
-    jobLog(job, `${name}: ${sw.label} ${task.version}, port ${port}${proxied ? '' : ' (own server, online-mode – not behind the proxy)'}, RCON ${rconPort} (password in server.properties, mode 600)`)
+    jobLog(job, `${name}: ${sw.label} ${task.version}, port ${port}${proxied ? `, RCON ${rconPort} (password in server.properties, mode 600)` : ' (own server on all interfaces, online-mode – not behind the proxy; no RCON, commands go to its console)'}`)
     return entry
   } catch (e) {
     setTransient(id, null)

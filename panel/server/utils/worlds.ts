@@ -75,9 +75,14 @@ export async function gamerules (s: ServerEntry, dim = 'minecraft:overworld'): P
 }
 
 
+/** RCON with its output, or – on servers without RCON (all interfaces) – the console, whose output goes to the log. */
+async function run (s: ServerEntry, cmd: string): Promise<string> {
+  return (await command(s, cmd)) ?? `${cmd} (sent to the console – the output is in the log)`
+}
+
 export async function setGamerule (s: ServerEntry, dim: string, rule: string, value: string): Promise<string> {
   if (!DIM.test(dim) || !RULE.test(rule) || !/^[\w.\-]{1,20}$/.test(value)) throw createError({ statusCode: 400, statusMessage: 'Invalid gamerule' })
-  return rcon(s, `execute in ${dim} run gamerule ${rule} ${value}`)
+  return run(s, `execute in ${dim} run gamerule ${rule} ${value}`)
 }
 
 export async function worldBorder (s: ServerEntry, dim: string): Promise<{ size: number | null; raw: string | null }> {
@@ -89,8 +94,8 @@ export async function worldBorder (s: ServerEntry, dim: string): Promise<{ size:
 
 export async function setWorldBorder (s: ServerEntry, dim: string, size: number, centerX?: number, centerZ?: number): Promise<string[]> {
   if (!DIM.test(dim) || !(size >= 1 && size <= 59_999_968)) throw createError({ statusCode: 400, statusMessage: 'Invalid world border' })
-  const out = [await rcon(s, `execute in ${dim} run worldborder set ${Math.round(size)}`)]
-  if (centerX !== undefined && centerZ !== undefined) out.push(await rcon(s, `execute in ${dim} run worldborder center ${Number(centerX)} ${Number(centerZ)}`))
+  const out = [await run(s, `execute in ${dim} run worldborder set ${Math.round(size)}`)]
+  if (centerX !== undefined && centerZ !== undefined) out.push(await run(s, `execute in ${dim} run worldborder center ${Number(centerX)} ${Number(centerZ)}`))
   return out
 }
 
@@ -99,11 +104,11 @@ export async function setTimeWeather (s: ServerEntry, dim: string, opts: { time?
   const out: string[] = []
   if (opts.time) {
     if (!/^(day|noon|night|midnight|\d{1,6})$/.test(opts.time)) throw createError({ statusCode: 400, statusMessage: 'Invalid time' })
-    out.push(await rcon(s, `execute in ${dim} run time set ${opts.time}`))
+    out.push(await run(s, `execute in ${dim} run time set ${opts.time}`))
   }
   if (opts.weather) {
     if (!/^(clear|rain|thunder)$/.test(opts.weather)) throw createError({ statusCode: 400, statusMessage: 'Invalid weather' })
-    out.push(await rcon(s, `execute in ${dim} run weather ${opts.weather}`))
+    out.push(await run(s, `execute in ${dim} run weather ${opts.weather}`))
   }
   return out
 }

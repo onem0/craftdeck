@@ -62,7 +62,9 @@ and checked against the hash the project publishes before it is used.
 
 - **Vanilla services are servers of their own:** online mode, `server-ip` empty (all interfaces), their port from the
   node's game port range, not registered at the proxy and not allowed in a fallback group. Players connect to them
-  directly (`host:port`). The proxy does not see their players, so a vanilla task cannot autoscale.
+  directly (`host:port`). The proxy does not see their players, so a vanilla task cannot autoscale. They have no RCON
+  (it would listen on all interfaces too): the panel sends commands to their console, so command output, the live
+  player list and the gamerule values are only in the log.
 - **Without the bridge on the service** (Folia, Fabric) it still runs, restarts, is registered at the proxy and its
   players are tracked by the proxy (fallback, `/cloud send`, autoscaling work), but plugins on it cannot use the SDK
   (no modules, settings or status from that service).

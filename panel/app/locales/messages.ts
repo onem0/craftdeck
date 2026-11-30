@@ -54,7 +54,7 @@ const en = {
   wizard: {
     software: 'Server software', memoryHint: 'Maximum heap (-Xmx), e.g. 512M, 1536M or 2G', memoryInvalid: 'Whole MB or GB, at least 128M – e.g. 512M or 2G',
     allInterfaces: 'all interfaces', versionsFailed: 'The versions could not be loaded (download API not reachable) – try again later.',
-    noProxy: '{s} cannot sit behind the Velocity proxy (it has no forwarding): it becomes a server of its own with online mode on this port, and players connect to it directly.',
+    noProxy: '{s} cannot sit behind the Velocity proxy (it has no forwarding): it becomes a server of its own with online mode on this port (all interfaces), and players connect to it directly. It gets no RCON – the panel sends commands to its console.',
     fabricProxy: 'Behind the proxy, craftdeck puts FabricProxy-Lite and the Fabric API into mods/ (Modrinth, sha512) for Velocity forwarding.',
     title: 'New server', id: 'Id (short, e.g. survival2)', name: 'Display name', version: 'Minecraft version', memory: 'Max RAM', port: 'Port', world: 'World', gamemode: 'Game mode', difficulty: 'Difficulty', maxPlayers: 'Max players', viewDistance: 'View distance', motd: 'MOTD', velocity: 'Register in Velocity (modern forwarding)', tryList: 'Add to the try list (fallback)', autostart: 'Autostart after boot', eula: 'I accept the Minecraft EULA (aka.ms/MinecraftEULA)', create: 'Create server', log: 'Progress' },
   cloud: {
@@ -68,7 +68,7 @@ const en = {
     ram: 'RAM budget (MB)', portRange: 'Ports', usage: 'In use', copyToTemplate: 'Copy into template', deleteConfirm: 'Delete {name}?', json: 'Advanced (JSON)', jsonHint: 'All fields of the task/group as JSON – validated by the node.',
     upload: 'Upload file', uploadZip: 'Upload ZIP (unpack)', uploadWorld: 'Upload world (ZIP)', download: 'Download ZIP', from: 'Copy from server (optional)', eula: 'I accept the Minecraft EULA (aka.ms/MinecraftEULA)', enabled: 'Enabled (the manager keeps minServices running)', static_: 'Static (persistent folder)',
     noNetwork: 'No proxy running – dynamic services are only kept running with autostart.',
-    notProxied: '{s} services cannot sit behind the proxy: each one is a server of its own with online mode on its port from the node\'s port range, and players connect to it directly. No craftdeck bridge, LuckPerms, plugins or autoscaling.',
+    notProxied: '{s} services cannot sit behind the proxy: each one is a server of its own with online mode on its port from the node\'s port range, and players connect to it directly. No craftdeck bridge, LuckPerms, plugins, autoscaling or RCON (commands go to the console).',
     noBridge: '{s} cannot load the craftdeck bridge: plugins on its services cannot use the SDK (the proxy still tracks their players).',
     fabricHint: 'Fabric services get FabricProxy-Lite and the Fabric API (Velocity forwarding). They run without the craftdeck bridge (no SDK modules on the service; the proxy still tracks their players) and without LuckPerms.'
   },

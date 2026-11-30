@@ -62,10 +62,10 @@ function serverPropertiesText (o: NewServerInput, port: number, rconPort: number
     'view-distance': String(o.viewDistance || 8),
     'simulation-distance': String(Math.min(o.viewDistance || 8, 6)),
     'network-compression-threshold': useProxy ? '-1' : '256',
-    'enable-rcon': 'true',
-    'rcon.port': String(rconPort),
-    'rcon.password': randomBytes(24).toString('base64url'),
-    'broadcast-rcon-to-ops': 'false',
+    // RCON listens on server-ip: a server on all interfaces gets none (the panel uses its console), so RCON never
+    // listens on a public address
+    'enable-rcon': useProxy ? 'true' : 'false',
+    ...(useProxy ? { 'rcon.port': String(rconPort), 'rcon.password': randomBytes(24).toString('base64url'), 'broadcast-rcon-to-ops': 'false' } : {}),
     'enable-query': 'false',
     'accepts-transfers': 'false',
     'pause-when-empty-seconds': '-1'
@@ -121,6 +121,7 @@ export function createServer (o: NewServerInput, who: Actor): Job {
     // vanilla has no proxy forwarding: always its own server
     const useProxy = o.registerVelocity !== false && !!proxy && behindProxy(type)
     if (o.registerVelocity !== false && proxy && !useProxy) jobLog(job, `${sw.label} cannot sit behind Velocity – the server is reachable directly on port ${port} (online-mode)`)
+    if (!useProxy) jobLog(job, 'Listens on all interfaces, so it gets no RCON (RCON only ever listens on 127.0.0.1) – the panel sends commands to its console')
     mkdirSync(dir, { recursive: true })
     if (sw.addons) mkdirSync(join(dir, sw.addons.dir), { recursive: true })
     jobLog(job, `Directory ${dir}`)
@@ -132,7 +133,7 @@ export function createServer (o: NewServerInput, who: Actor): Job {
     writeFileSync(join(dir, 'server.properties'), serverPropertiesText(o, port, ports.rconPort, useProxy), { mode: 0o600 })
     writeFileSync(join(dir, 'start.sh'), startShText(o, type, memory, useProxy), { mode: 0o755 })
 
-    const entry: ServerEntry = { id: o.id, name: o.name, type, role: 'server', dir, tmux: o.id, port, velocityName: useProxy ? o.id : undefined, rconPort: ports.rconPort, autostart: !!o.autostart, priority: { weight: 100 } }
+    const entry: ServerEntry = { id: o.id, name: o.name, type, role: 'server', dir, tmux: o.id, port, velocityName: useProxy ? o.id : undefined, rconPort: useProxy ? ports.rconPort : undefined, autostart: !!o.autostart, priority: { weight: 100 } }
     // Paper config (Paper, Purpur, Folia): copy paper-global.yml from a server of the same software and version,
     // otherwise generate it with a first start
     const twins = sw.paperConfig ? getConfig().servers.filter(s => s.type === type && serverVersion(s)?.startsWith(o.mcVersion + '-') && existsSync(join(s.dir, 'config', 'paper-global.yml'))) : []
@@ -161,7 +162,7 @@ export function createServer (o: NewServerInput, who: Actor): Job {
       }
       jobLog(job, `Added to velocity.toml as "${o.id}"${o.addToTry ? ' (try list)' : ''}`)
     }
-    return { id: o.id, type, dir, port, rconPort: ports.rconPort, behindProxy: useProxy }
+    return { id: o.id, type, dir, port, rconPort: useProxy ? ports.rconPort : null, behindProxy: useProxy }
   })
 }
 

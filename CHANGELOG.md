@@ -14,7 +14,9 @@ All notable changes to this project are documented here. The format follows [Kee
   - Fabric services behind the proxy get FabricProxy-Lite and the Fabric API (Modrinth, sha512) and the forwarding
     secret through the environment; their extensions are **mods** (`mods/`, Modrinth search for Fabric mods).
   - Vanilla has no proxy forwarding: vanilla servers and services are servers of their own (online mode, all
-    interfaces, not registered at the proxy, not allowed in a fallback group, no autoscaling).
+    interfaces, not registered at the proxy, not allowed in a fallback group, no autoscaling). Servers on all
+    interfaces get no RCON (Minecraft binds it to the game address) – the panel uses their console, so RCON still
+    only ever listens on 127.0.0.1.
   - Software that cannot load the craftdeck bridge (Folia, Fabric, vanilla) runs without SDK modules on the service;
     behind the proxy its players are still tracked by the proxy bridge. LuckPerms goes into Paper, Purpur, Folia and
     Velocity. RCON, console, players, worlds and `server.properties` work on every Minecraft server.

@@ -63,7 +63,9 @@ craftdeck controls game servers – whoever can use it can run console commands.
 - Backend servers bind to `127.0.0.1` and require Velocity's modern-forwarding secret; the secret lives in
   `forwarding.secret` (mode 600) and reaches Paper through `PAPER_VELOCITY_SECRET` (Paper copies it into
   `paper-global.yml`, keep that file at mode 600 – the generated `start.sh` does).
-- RCON only listens on `127.0.0.1`; its password stays in `server.properties` (mode 600).
+- RCON only listens on `127.0.0.1`; its password stays in `server.properties` (mode 600). Minecraft binds RCON to the
+  same address as the game port, so servers that players reach directly on all interfaces (vanilla, wizard servers
+  outside the proxy) get **no RCON** – the panel sends commands to their console (tmux), the output is in their log.
 - Services of dynamic tasks get a fresh random RCON password per service (in their `server.properties`, mode 600).
 - The bridge's plugin channel `craftdeck:bridge` is only used between backend and proxy; messages sent by clients on
   it are dropped by the proxy.

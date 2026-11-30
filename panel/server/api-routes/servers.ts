@@ -122,7 +122,8 @@ export function registerServerRoutes (): void {
       cmd = `gamemode ${b.mode} ${name}`
     }
     if (!cmd) throw createError({ statusCode: 400, statusMessage: 'Unknown action' })
-    const output = await rcon(s, cmd)
+    // RCON when the server has it, otherwise the console (servers on all interfaces have no RCON)
+    const output = await command(s, cmd)
     audit(actorOf(event), `player.${p.action}`, s.id, { player: name, reason: b.reason, mode: b.mode })
     return { output }
   })
@@ -142,7 +143,7 @@ export function registerServerRoutes (): void {
   route('POST', '/servers/:id/whitelist', 'Whitelist on/off (body: enabled)', async (event, p) => {
     const s = getServer(p.id!)
     const b = await body<{ enabled: boolean }>(event)
-    const out = await rcon(s, `whitelist ${b.enabled ? 'on' : 'off'}`)
+    const out = await command(s, `whitelist ${b.enabled ? 'on' : 'off'}`)
     audit(actorOf(event), 'server.whitelist', s.id, { enabled: b.enabled })
     return { output: out }
   })
