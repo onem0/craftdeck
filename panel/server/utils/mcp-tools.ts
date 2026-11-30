@@ -599,6 +599,7 @@ export const MCP_TOOLS: McpTool[] = [
     run: async (a, ctx) => {
       ctx.allow(actionAllowed(ctx.grant.targets, a.module, a.action), `module action ${a.module}/${a.action}`)
       const params = (a.params || {}) as Record<string, unknown>
+      if (Object.values(params).some(v => typeof v === 'string' && v.includes('\u0000'))) throw new McpToolError('params: text without NUL characters')
       ctx.allow(!limitList(ctx.grant, 'services') || !!a.service, 'this token runs actions only on named services – give service')
       ctx.limits({ params: Object.entries(params).map(([k, v]) => `${k}=${limitText(v)}`), services: a.service })
       return ctx.api('POST', `/modules/${enc(a.module)}/actions/${enc(a.action)}`, { params, ...(a.service ? { service: a.service } : {}) })
@@ -615,6 +616,7 @@ export const MCP_TOOLS: McpTool[] = [
       if (scope !== 'network' && !a.scopeId) throw new McpToolError(`scopeId: the ${scope} to change`)
       const values = a.values as Record<string, unknown>
       if (!Object.keys(values).length) throw new McpToolError('values: at least one setting')
+      if (Object.values(values).some(v => typeof v === 'string' && v.includes('\u0000'))) throw new McpToolError('values: text without NUL characters')
       ctx.limits({ keys: Object.entries(values).map(([k, v]) => `${a.module}/${k}=${limitText(v)}`), scopes: scope === 'network' ? 'network' : `${scope}:${a.scopeId}` })
       const r = await ctx.api('PUT', `/modules/${enc(a.module)}/settings`, { scope, scopeId: scope === 'network' ? '' : a.scopeId, values })
       return { module: a.module, scope: scope === 'network' ? 'network' : `${scope}:${a.scopeId}`, changed: r?.changed ?? Object.keys(values) }

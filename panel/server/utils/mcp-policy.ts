@@ -432,10 +432,24 @@ export function folderVisible (patterns: string[] | undefined, rel: string): boo
 }
 
 /** "rule" matches the rule with any value, "rule=value" only that value (globs in both parts). */
+/** How a reset (null) appears in limit values – tools refuse text values with a NUL character, so no text equals it. */
+export const NULL_VALUE = '\u0000null'
+
+/**
+ * "rule" matches the rule with any value, "rule=value" only that value (globs in both parts). Key and value are matched
+ * separately (keys never contain "="), so a "*" in the key cannot reach into the value. A reset (null) is matched only
+ * by "*" or by the value "null" – and the value "null" never matches the text "null".
+ */
 function keyValueMatches (pattern: string, value: string): boolean {
   const i = value.indexOf('=')
-  if (!pattern.includes('=')) return globMatch(pattern, i < 0 ? value : value.slice(0, i))
-  return globMatch(pattern, value)
+  const key = i < 0 ? value : value.slice(0, i)
+  const j = pattern.indexOf('=')
+  if (j < 0) return globMatch(pattern, key)
+  if (i < 0 || !globMatch(pattern.slice(0, j), key)) return false
+  const vp = pattern.slice(j + 1)
+  const val = value.slice(i + 1)
+  if (val === NULL_VALUE) return vp === '*' || vp.toLowerCase() === 'null'
+  return vp.toLowerCase() !== 'null' && globMatch(vp, val)
 }
 
 /**
@@ -453,9 +467,9 @@ function scopeMatches (pattern: string, value: string): boolean {
   return pattern.includes(':') ? globMatch(pattern, value) : globMatch(pattern, value.split(':')[0]!)
 }
 
-/** A value as limits see it: text as is, numbers and booleans as text, null as "null", anything else as JSON. */
+/** A value as limits see it: text as is, numbers and booleans as text, null as NULL_VALUE, anything else as JSON. */
 export function limitText (v: unknown): string {
-  return typeof v === 'string' ? v : v === null || v === undefined ? 'null' : typeof v === 'number' || typeof v === 'boolean' ? String(v) : JSON.stringify(v)
+  return typeof v === 'string' ? v : v === null || v === undefined ? NULL_VALUE : typeof v === 'number' || typeof v === 'boolean' ? String(v) : JSON.stringify(v)
 }
 
 function listMatches (def: McpLimitDef, patterns: string[], value: string): boolean {
@@ -496,7 +510,7 @@ export function limitsViolation (def: McpPermissionDef, grant: McpGrant, call: R
         const patterns = lim as string[]
         for (const x of Array.isArray(v) ? v : [String(v)]) {
           const hit = listMatches(l, patterns, String(x))
-          if (l.deny ? hit : !hit) return `${JSON.stringify(String(x))} is ${l.deny ? 'protected' : 'not allowed'} – ${l.label.toLowerCase()}: ${patterns.join(' | ')}`
+          if (l.deny ? hit : !hit) return `${JSON.stringify(String(x)).replaceAll('\\u0000null', 'null (reset)')} is ${l.deny ? 'protected' : 'not allowed'} – ${l.label.toLowerCase()}: ${patterns.join(' | ')}`
         }
         break
       }
