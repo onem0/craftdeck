@@ -11,7 +11,7 @@ const cases: [string[], boolean][] = [
   [['api', 'GET', '/settings'], false], [['file', 'get', 'main', 'server.properties'], false], [['server', 'props', 'main'], false],
   [['cloud', 'service', 'restart', 'lobby-1', '--actor', 'x'], false], [['--json', 'cloud', 'status'], true], [['perms', 'user', 'Bob', 'group', 'add', 'mod'], true],
   [['perms', 'storage', 'address=x'], false], [['setup'], false], [['settings', 'get'], false], [['kv', 'network'], false], [['token', 'rotate'], false],
-  [['server', 'remove', 'main'], false], [['plugin', 'install', 'main', 'x'], false], [['cloud', 'task', 'create', 'T', 'staticDir=/home'], false]
+  [['mcp', 'token', 'create', 'x', '--allow', 'server.command'], false], [['mcp', 'on'], false], [['server', 'remove', 'main'], false], [['plugin', 'install', 'main', 'x'], false], [['cloud', 'task', 'create', 'T', 'staticDir=/home'], false]
 ]
 let bad = 0
 for (const [a, ok] of cases) {

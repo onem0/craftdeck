@@ -61,6 +61,20 @@ expect "rules enable" "\"enabled\": true" $CD rules enable "$RID"
 expect "rules disable" "\"enabled\": false" $CD rules disable "$RID"
 t "rules delete" $CD rules delete "$RID"
 
+echo "--- MCP: switch and tokens (created and removed again; the switch is restored)"
+MCP_WAS=$($CD mcp status --json | json 'd["enabled"]')
+expect "mcp permissions" "player.whitelist.add" $CD mcp permissions
+expect "mcp on" "MCP server on" $CD mcp on
+expect "mcp token create" "whitelist_add" $CD mcp token create clitest-mcp --allow player.whitelist.add="$PAPER" --allow server.command="$PAPER" --commands "say *;list"
+expect "mcp token list" "clitest-mcp" $CD mcp token list
+expect "mcp token show (limits)" "say \\*" $CD mcp token show clitest-mcp
+expect "mcp token set (disable)" "disabled" $CD mcp token set clitest-mcp --disable
+expect "mcp token set (permissions replaced)" "player.kick" $CD mcp token set clitest-mcp --allow player.kick --enable
+expect "mcp token regenerate" "cdm_" $CD mcp token regenerate clitest-mcp
+expect "mcp token refuses unknown permissions" "unknown permission" $CD mcp token set clitest-mcp --allow server.delete
+t "mcp token delete" $CD mcp token delete clitest-mcp
+if [ "$MCP_WAS" = "False" ]; then t "mcp off (as before)" $CD mcp off; fi
+
 echo "--- cloud: group, template, task, service (created and removed again)"
 VERSION=$($CD api GET /wizard/options | json 'd["paperVersions"][0]')
 printf 'motd=cli test template\n' > /tmp/cli-tpl.properties
