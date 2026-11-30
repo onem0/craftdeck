@@ -139,16 +139,16 @@ export const MCP_PERMISSIONS: McpPermissionDef[] = [
   },
   { id: 'world.border', group: 'worlds', label: 'Set the world border', description: 'worldborder set <size> (and its centre) in a dimension.', risk: 'change', scope: 'servers', limits: [{ key: 'maxSize', type: 'number', compare: 'max', min: 1, max: 59_999_968, label: 'Diameter at most … blocks' }, { key: 'minSize', type: 'number', compare: 'min', min: 1, max: 59_999_968, label: 'Diameter at least … blocks' }, DIMENSIONS] },
   // modules
-  { id: 'module.read', group: 'modules', label: 'Read modules', description: 'Modules, their actions, settings and status. Limited to targets: module ids.', risk: 'read', scope: 'modules' },
+  { id: 'module.read', group: 'modules', label: 'Read modules', description: 'Modules, their settings, actions and status – of the modules you tick.', risk: 'read', scope: 'modules' },
   {
-    id: 'module.action', group: 'modules', label: 'Run module actions', description: 'Run actions a plugin offers. Limited to targets: module/action, e.g. my-plugin/reload or my-plugin/*.', risk: 'change', scope: 'actions',
+    id: 'module.action', group: 'modules', label: 'Run module actions', description: 'Run the actions you tick (as on the Modules page), optionally only on some services.', risk: 'change', scope: 'actions',
     limits: [
       { key: 'params', type: 'list', match: 'keyvalue', label: 'Only these parameters', placeholder: 'amount=?; reason', hint: '"name" = any value, "name=value" = only that value (* and ? work). Every parameter of a call must match. Empty = any parameters.' },
       { key: 'services', type: 'list', label: 'Only on these services', placeholder: 'lobby-*', hint: 'The call must name a matching service (it does not run on all services at once). Empty = any.' }
     ]
   },
   {
-    id: 'module.settings', group: 'modules', label: 'Change module settings', description: 'Change settings of a module for the network, a group, a task or a service (pushed live to the services; the module checks types and ranges). Limited to targets: module ids.', risk: 'high', scope: 'modules',
+    id: 'module.settings', group: 'modules', label: 'Change module settings', description: 'Change the settings you tick (the same list as on the Modules page) – for the network, a group, a task or a service. Pushed live to the services; the module checks types and ranges.', risk: 'high', scope: 'modules',
     limits: [
       { key: 'keys', type: 'list', match: 'modulekey', label: 'Only these settings', placeholder: 'motd.*; maintenance.enabled=false; shop/prices.*', hint: '"key" = any value, "key=value" = only that value, "module/key" = only in that module (* and ? work; null = reset). Every key of a change must match. Empty = every setting.' },
       { key: 'scopes', type: 'list', match: 'scope', entry: /^(network|(group|task|service)(:[\w.*?-]{1,48})?)$/i, options: ['network', 'group', 'task', 'service'], label: 'Only on these scopes', hint: '"group" = every group, "group:lobby", "task:Lobby", "service:lobby-*". Empty = every scope.' }

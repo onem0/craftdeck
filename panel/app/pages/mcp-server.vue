@@ -89,7 +89,11 @@
                       <div class="text-xs text-dimmed font-mono">{{ p.tools.map((x: any) => x.name).join(', ') }}</div>
                     </div>
                   </div>
-                  <div v-if="form.perms[p.id].on && (p.scope || p.limits?.length)" class="ml-7 space-y-2">
+                  <!-- modules: the same list as on the Modules page, ticked instead of typed -->
+                  <div v-if="form.perms[p.id].on && form.perms[p.id].modules" class="ml-7">
+                    <McpModuleAccess :kind="p.id" :access="form.perms[p.id].modules" :modules="data.targets.modules" :servers="data.targets.servers" :groups="data.targets.groups" :tasks="data.targets.tasks" />
+                  </div>
+                  <div v-else-if="form.perms[p.id].on && (p.scope || p.limits?.length)" class="ml-7 space-y-2">
                     <UFormField v-if="p.scope" :label="t('mcp.limitTo')" :hint="t('mcp.limitHint')" :description="t(`mcp.scopes.${p.scope}`)">
                       <UInput v-model="form.perms[p.id].targets" class="w-full font-mono" :placeholder="t('mcp.all')" />
                       <div v-if="suggestions(p.scope).length" class="mt-1 flex flex-wrap gap-1">
@@ -130,10 +134,10 @@
         </template>
         <template #footer>
           <div class="flex w-full flex-wrap items-center justify-between gap-2">
-            <div class="text-sm text-muted">{{ t('mcp.summary', { p: selected.length, n: toolCount }) }}</div>
+            <div class="text-sm" :class="blocked ? 'text-error' : 'text-muted'">{{ blocked ? t('mcp.mod.blocked', { p: blocked }) : t('mcp.summary', { p: selected.length, n: toolCount }) }}</div>
             <div class="flex gap-2">
               <UButton color="neutral" variant="ghost" :label="t('common.cancel')" @click="open = false" />
-              <UButton :label="form.id ? t('mcp.save') : t('mcp.create')" :loading="busy" :disabled="!form.name.trim()" @click="save" />
+              <UButton :label="form.id ? t('mcp.save') : t('mcp.create')" :loading="busy" :disabled="!form.name.trim() || !!blocked" @click="save" />
             </div>
           </div>
         </template>
@@ -221,7 +225,7 @@ async function copy (text: string) {
 }
 
 // ---- editor
-interface PermForm { on: boolean; targets: string; limits: Record<string, any> }
+interface PermForm { on: boolean; targets: string; limits: Record<string, any>; modules?: ModuleAccess }
 const open = ref(false)
 const busy = ref(false)
 const form = reactive<{ id: string | null; name: string; enabled: boolean; expires: string; perms: Record<string, PermForm> }>({ id: null, name: '', enabled: true, expires: '', perms: {} })
@@ -236,7 +240,10 @@ function limitForm (l: any, v?: any): any {
   }
 }
 function emptyPerms (): Record<string, PermForm> {
-  return Object.fromEntries((data.value?.catalog.permissions || []).map((p: any) => [p.id, { on: false, targets: '', limits: Object.fromEntries((p.limits || []).map((l: any) => [l.key, limitForm(l)])) }]))
+  return Object.fromEntries((data.value?.catalog.permissions || []).map((p: any) => [p.id, {
+    on: false, targets: '', limits: Object.fromEntries((p.limits || []).map((l: any) => [l.key, limitForm(l)])),
+    ...(MODULE_PERMS.includes(p.id) ? { modules: moduleAccessFromGrant(p.id) } : {})
+  }]))
 }
 function toggleOption (id: string, key: string, o: string) {
   const list: string[] = form.perms[id]!.limits[key]
@@ -273,13 +280,18 @@ function edit (tk: any) {
   for (const [id, g] of Object.entries<any>(tk?.permissions || {})) {
     if (!perms[id]) continue
     const def = permById.value[id]
-    perms[id] = { on: true, targets: (g.targets || []).join(', '), limits: Object.fromEntries((def?.limits || []).map((l: any) => [l.key, limitForm(l, g.limits?.[l.key])])) }
+    perms[id] = {
+      on: true, targets: (g.targets || []).join(', '), limits: Object.fromEntries((def?.limits || []).map((l: any) => [l.key, limitForm(l, g.limits?.[l.key])])),
+      ...(MODULE_PERMS.includes(id as ModulePerm) ? { modules: moduleAccessFromGrant(id as ModulePerm, g) } : {})
+    }
   }
   Object.assign(form, { id: tk?.id || null, name: tk?.name || '', enabled: tk ? tk.enabled : true, expires: toLocalInput(tk?.expires || null), perms })
   open.value = true
 }
 
 const selected = computed(() => Object.entries(form.perms).filter(([, v]) => v.on).map(([k]) => k))
+/** A ticked module permission whose list would save "nothing" (= everything on the server) – blocks saving. */
+const blocked = computed(() => selected.value.filter(id => form.perms[id]?.modules && moduleAccessProblem(form.perms[id]!.modules!)).map(id => permById.value[id]?.label || id).join(', '))
 // + get_my_permissions, + get_job for permissions that start jobs (as on the server)
 const JOB_PERMS = ['server.start', 'server.stop', 'server.restart', 'cloud.launch', 'automation.run']
 const toolCount = computed(() => new Set(selected.value.flatMap(id => (permById.value[id]?.tools || []).map((x: any) => x.name))).size + 1 + (selected.value.some(id => JOB_PERMS.includes(id)) ? 1 : 0))
@@ -335,6 +347,7 @@ function payload () {
   for (const id of selected.value) {
     const def = permById.value[id]
     const f = form.perms[id]!
+    if (f.modules) { permissions[id] = grantFromModuleAccess(id as ModulePerm, f.modules); continue }
     const g: any = {}
     if (def.scope && f.targets.trim()) g.targets = f.targets.split(',').map(x => x.trim()).filter(Boolean)
     const limits: Record<string, any> = {}

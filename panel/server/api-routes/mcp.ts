@@ -20,10 +20,17 @@ export function registerMcpRoutes (): void {
         servers: c.servers.map(s => s.id),
         tasks: c.cloud.tasks.map(t => t.name),
         groups: c.cloud.groups.map(g => g.name),
+        // the same list as on the Modules page: sections with their settings, actions – the token editor ticks them
         modules: listModules().map((m) => {
-          let settings: string[] = []
-          try { settings = getModule(m.id).schema.sections.flatMap(s => s.fields.map(f => f.key)) } catch {}
-          return { id: m.id, actions: m.actions, settings }
+          const en = (x: unknown) => (x && typeof x === 'object' ? (x as Record<string, string>).en ?? Object.values(x as Record<string, string>)[0] : x) as string | undefined
+          let sections: { id: string; label: string; fields: { key: string; label: string; description?: string; type: string }[] }[] = []
+          let actions: { id: string; label: string }[] = m.actions.map(a => ({ id: a, label: a }))
+          try {
+            const d = getModule(m.id)
+            sections = d.schema.sections.map(s => ({ id: s.id, label: en(s.label) || s.id, fields: s.fields.map(f => ({ key: f.key, label: en(f.label) || f.key, description: en(f.description), type: f.type })) }))
+            actions = d.actions.map(a => ({ id: a.id, label: a.label || a.id }))
+          } catch {}
+          return { id: m.id, name: m.name, online: m.online.length > 0, sections, actions, settings: sections.flatMap(s => s.fields.map(f => f.key)) }
         }),
         rules: listRules().map(r => ({ id: r.id, name: r.name }))
       }

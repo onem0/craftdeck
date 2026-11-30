@@ -166,7 +166,17 @@ const en = {
       tasks: 'Task names, e.g. Lobby', maintenance: 'network, group:NAME, task:NAME', modules: 'Module ids', actions: 'module/action or a module id – e.g. shop/reload',
       rules: 'Rule ids or names', lpgroups: 'LuckPerms groups, e.g. vip, builder', destinations: 'group:NAME, service:NAME'
     },
-    deniedHint: 'Refused calls are written to the audit log as mcp.denied.'
+    deniedHint: 'Refused calls are written to the audit log as mcp.denied.',
+    mod: {
+      all: { read: 'Every module (also modules that register later)', action: 'Every action of every module (also modules that register later)', settings: 'Every setting of every module (also modules that register later)' },
+      none: 'No module has registered yet – modules appear here (as on the Modules page) when a server with them connects.',
+      offline: 'not connected', allSettings: 'all settings', allActions: 'all actions', count: '{n} of {total}',
+      everywhere: 'Everywhere: the whole network, every group, task and service', everyService: 'On every service that runs the module',
+      network: 'Network', wholeNetwork: 'whole network', groups: 'Groups', everyGroup: 'every group', tasks: 'Tasks', everyTask: 'every task', services: 'Services', everyServiceShort: 'every service',
+      extra: 'Also set through the API/CLI (kept as they are):',
+      problem: { nothing: 'Tick at least one entry – or the first box for everything.', where: 'Tick at least one place – or "everywhere".' },
+      blocked: 'Complete the list of: {p}'
+    }
   },
   audit: { title: 'Audit log', when: 'Time', who: 'Who', action: 'Action', target: 'Target', more: 'Load older', search: 'Search …' },
   settings: { title: 'Settings', detected: 'Detected', password: 'Password (optional)', passwordOn: 'Password protection enabled', passwordOff: 'No password – access only from LAN/Tailscale (allowlist).', setPassword: 'Set password', newPassword: 'New password (at least 8 characters)', disablePassword: 'Remove password', access: 'Access', port: 'Port', bind: 'Bind (IPs or interfaces)', resolved: 'Current', allowlist: 'IP allowlist (CIDR)', hosts: 'Allowed host names', restartPanel: 'Restart panel', restartHint: 'Bind/port/allowlist apply after a panel restart. Minecraft servers keep running.', token: 'API token (CLI)', tokenHint: 'Stored in {file} (mode 600). Creating a new one invalidates the old one.', rotate: 'Create new', language: 'Language', defaultLang: 'Default panel language', timezone: 'Time zone', stopWarning: 'Default warning time (s)', stopMessage: 'Stop announcement', restartMessage: 'Restart announcement', messageHint: '{server} = name, {seconds} = time left', extra: 'Other tmux sessions (priority)', extraHint: 'e.g. a heavy background job with a low weight. Cores empty = all.', session: 'Session', label: 'Label', oom: 'oom_score_adj' }
