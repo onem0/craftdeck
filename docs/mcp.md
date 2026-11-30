@@ -80,7 +80,8 @@ A limit is a list of targets; an empty list means *all*. `*` and `?` work as wil
   `whitelist remove …`, `minecraft:whitelist …` or `execute … run …`. A single `*` allows every command – a console
   command can do everything an operator can, so prefer the dedicated tools above.
 - **Paths** (`files.read`): a file or a folder (everything below it), `*` inside one name, `**` for any number of
-  folders: `server.properties`, `plugins/LuckPerms`, `config/*.yml`. Empty = all files. Secret files
+  folders: `server.properties`, `plugins/LuckPerms`, `config/*.yml`. Empty = all files. A symlink counts as what it
+  points to: both the given path and the real one must be allowed. Secret files
   (`forwarding.secret`, `*.env`, `.craftdeck/`) are never readable, and values of keys that look like credentials
   (`password`, `secret`, `token`, `api-key`, `private-key` …) are replaced with `********` – but plugin configs may
   hold credentials under other names, so limit the paths.

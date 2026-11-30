@@ -16,7 +16,8 @@ All notable changes to this project are documented here. The format follows [Kee
     settings and actions; automation rules; LuckPerms groups of players; reading files.
   - **Limits per permission:** servers (`main`, `lobby-*`, `task:Lobby`, `group:lobby`), tasks, maintenance targets,
     modules and `module/action`, rules, LuckPerms groups, send destinations; console commands only by patterns
-    (`say *`, `list`, `whitelist add *`); files only by paths, secret files never, credential values masked.
+    (`say *`, `list`, `whitelist add *`); files only by paths (checked on the path and on the file a symlink points
+    to), secret files never, credential values masked.
   - A tool a token may not use is not listed and cannot be called; refusals are audited as `mcp.denied`. Changes go
     through the normal API and are audited with source `mcp` and actor `mcp:<token name>`.
   - Panel page **MCP** (switch, endpoints, tokens, a permission editor with risk levels, limits, suggestions and
@@ -24,6 +25,10 @@ All notable changes to this project are documented here. The format follows [Kee
     `/api/v1/mcp/tokens…`.
   - Not available through MCP on purpose: writing files, plugins, JVM flags, templates, settings, tokens, updates.
     `/cloud exec mcp …` is refused in game.
+
+### Fixed
+- The file editor does not open a secret file (`forwarding.secret`, `*.env`, `.craftdeck/`) through a symlink that
+  points to it.
 
 ## [0.5.1] – 2026-11-30
 

@@ -93,7 +93,10 @@ export function isHiddenTop (name: string): boolean {
 
 export function readText (base: string, rel: string): { path: string; content: string; size: number; mtime: string } {
   const f = safePath(base, rel)
-  if (isSecretPath(rel) || isSecretPath(relative(realpathSync(base), f))) throw createError({ statusCode: 403, statusMessage: 'Secret files cannot be opened in the panel' })
+  const root = realpathSync(base)
+  // also the file a symlink points to (safePath keeps it inside the server directory)
+  const real = existsSync(f) ? relative(root, realpathSync(f)) : relative(root, f)
+  if (isSecretPath(rel) || isSecretPath(relative(root, f)) || isSecretPath(real)) throw createError({ statusCode: 403, statusMessage: 'Secret files cannot be opened in the panel' })
   if (!existsSync(f) || !statSync(f).isFile()) throw createError({ statusCode: 404, statusMessage: 'File not found' })
   const st = statSync(f)
   if (st.size > MAX_EDIT) throw createError({ statusCode: 413, statusMessage: 'File too large for the editor' })

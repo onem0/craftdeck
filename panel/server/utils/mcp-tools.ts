@@ -2,6 +2,8 @@
 // (servers, tasks, modules, command and path patterns …) are checked before anything runs. Changes go through the
 // normal HTTP API – the same validation and jobs as the panel and the CLI – and are written to the audit log with
 // source "mcp" and actor "mcp:<token name>". A tool a token may not use is not listed and cannot be called.
+import { existsSync, realpathSync } from 'node:fs'
+import { isAbsolute, join, relative, sep } from 'node:path'
 
 export class McpToolError extends Error {
   constructor (message: string, public denied = false) { super(message) }
@@ -91,6 +93,18 @@ export function scopedServer (s: ServerEntry): ScopedServer {
 
 export function serversInScope (grant: McpGrant): ServerEntry[] {
   return getConfig().servers.filter(s => serverAllowed(grant.targets, scopedServer(s)))
+}
+
+/**
+ * The path inside a server directory that is really read – symlinks resolved – or null when it leaves the directory.
+ * Path limits are checked on the given path AND on this one, so a symlink cannot lead to a file outside the limits.
+ */
+export function realServerPath (dir: string, rel: string): string | null {
+  const root = realpathSync(dir)
+  const abs = join(root, rel)
+  if (!existsSync(abs)) return rel // nothing to read there (the API answers 404)
+  const r = relative(root, realpathSync(abs))
+  return r === '..' || r.startsWith('..' + sep) || isAbsolute(r) ? null : r
 }
 
 const lines = (s: unknown, max = 60_000): string => {
@@ -482,7 +496,8 @@ export const MCP_TOOLS: McpTool[] = [
     run: async (a, ctx) => {
       const s = ctx.server(a.server)
       const rel = normalizePath(String(a.path || ''))
-      ctx.allow(rel !== null && folderVisible(ctx.grant.paths, rel), `folder ${JSON.stringify(rel ?? String(a.path))}`)
+      const real = rel !== null ? realServerPath(s.dir, rel) : null
+      ctx.allow(rel !== null && real !== null && folderVisible(ctx.grant.paths, rel) && folderVisible(ctx.grant.paths, real), `folder ${JSON.stringify(rel ?? String(a.path))}`)
       const d = await ctx.api('GET', `/servers/${enc(s.id)}/files`, undefined, { path: rel })
       return {
         path: rel,
@@ -498,7 +513,8 @@ export const MCP_TOOLS: McpTool[] = [
     run: async (a, ctx) => {
       const s = ctx.server(a.server)
       const rel = normalizePath(String(a.path))
-      ctx.allow(!!rel && pathAllowed(ctx.grant.paths, rel) && !isSecretPath(rel), `file ${JSON.stringify(rel || String(a.path))}`)
+      const real = rel ? realServerPath(s.dir, rel) : null
+      ctx.allow(!!rel && !!real && pathAllowed(ctx.grant.paths, rel) && pathAllowed(ctx.grant.paths, real) && !isSecretPath(rel) && !isSecretPath(real), `file ${JSON.stringify(rel || String(a.path))}`)
       const f = await ctx.api('GET', `/servers/${enc(s.id)}/file`, undefined, { path: rel })
       const content = maskCredentials(String(f.content ?? ''))
       return { path: f.path, size: f.size, modified: f.mtime, content: content.length > 200_000 ? content.slice(0, 200_000) + '\n[… truncated …]' : content }

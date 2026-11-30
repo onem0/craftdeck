@@ -5,8 +5,9 @@
 // again afterwards. <other-server>: a second registered server, used to check the server limits.
 // It switches the MCP server on, creates tokens with different permissions, talks MCP (JSON-RPC over HTTP) to /mcp
 // like a client, checks what is allowed and what is refused (and that refusals are audited), then deletes the tokens
-// and restores the MCP switch. It adds and removes the player "McpTestPlayer" on the whitelist of <server>.
-import { readFileSync } from 'node:fs'
+// and restores the MCP switch. It adds and removes the player "McpTestPlayer" on the whitelist of <server>, and
+// creates (and removes again) a few files and symlinks named mcp-test-* in its directory when it runs on that machine.
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 
@@ -174,6 +175,37 @@ try {
   check('list_files shows only readable entries', ls.json?.entries?.map(e => e.path).join() === 'server.properties', ls.text.slice(0, 300))
   const log = await call(reader.secret, 'read_server_log', { server: SERVER, lines: 50 })
   check('read_server_log', !log.isError && log.text.length > 0, log.text.slice(0, 200))
+
+  // ---- symlinks cannot lead out of the path limits or to secret files
+  const dir = (await api('GET', `/servers/${SERVER}`)).dir
+  if (dir && existsSync(dir)) {
+    const made = []
+    const at = n => { made.push(join(dir, n)); return join(dir, n) }
+    const secretMade = !existsSync(join(dir, '.craftdeck', 'service.json'))
+    try {
+      writeFileSync(at('mcp-test-plain.txt'), 'plain\n')
+      mkdirSync(at('mcp-test-hidden'))
+      writeFileSync(join(dir, 'mcp-test-hidden', 'x.txt'), 'hidden\n')
+      symlinkSync('start.sh', at('mcp-test-notes.txt'))
+      symlinkSync('mcp-test-hidden', at('mcp-test-docs'))
+      if (secretMade) { mkdirSync(join(dir, '.craftdeck'), { recursive: true }); writeFileSync(join(dir, '.craftdeck', 'service.json'), '{"token":"x"}') }
+      symlinkSync('.craftdeck/service.json', at('mcp-test-leak.txt'))
+      const links = await token('mcp-test-links', { 'files.read': { targets: [SERVER], paths: ['mcp-test-plain.txt', 'mcp-test-notes.txt', 'mcp-test-docs'] } })
+      check('read_file of a plain allowed file', !(await call(links.secret, 'read_file', { server: SERVER, path: 'mcp-test-plain.txt' })).isError)
+      const viaLink = await call(links.secret, 'read_file', { server: SERVER, path: 'mcp-test-notes.txt' })
+      check('read_file through a symlink to a file outside the limits is refused', viaLink.isError && /Not allowed/.test(viaLink.text), viaLink.text)
+      const dirLink = await call(links.secret, 'list_files', { server: SERVER, path: 'mcp-test-docs' })
+      check('list_files through a symlinked folder outside the limits is refused', dirLink.isError, dirLink.text)
+      const inDirLink = await call(links.secret, 'read_file', { server: SERVER, path: 'mcp-test-docs/x.txt' })
+      check('read_file below a symlinked folder outside the limits is refused', inDirLink.isError, inDirLink.text)
+      const all = await token('mcp-test-allfiles', { 'files.read': { targets: [SERVER] } })
+      const leak = await call(all.secret, 'read_file', { server: SERVER, path: 'mcp-test-leak.txt' })
+      check('read_file through a symlink to a secret file is refused', leak.isError && !/"token"/.test(leak.text), leak.text)
+    } finally {
+      for (const f of made) rmSync(f, { recursive: true, force: true })
+      if (secretMade) rmSync(join(dir, '.craftdeck', 'service.json'), { force: true })
+    }
+  } else console.log('--- symlink checks skipped (server directory not on this machine)')
 
   // ---- changes apply at once; a new secret replaces the old one
   await api('PUT', `/mcp/tokens/${wl.id}`, { permissions: { 'player.whitelist.add': { targets: [SERVER] }, 'player.whitelist.remove': { targets: [SERVER] }, 'player.lists.read': {} } })
