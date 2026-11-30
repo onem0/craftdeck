@@ -134,7 +134,8 @@ Plugins that use the craftdeck SDK declare their settings (keys, types, ranges, 
 **Modules**, and a token with `module.settings` can change them – for the whole network, a group, a task or one
 service (the more specific scope wins: service > task > group > network). `null` removes a value at a scope, so the
 next one applies again. The module's schema still checks every value (types, minimum/maximum, choices), and the
-change is pushed live to the services.
+change is pushed live to the services. In `keys`, the key and the value of a pattern are matched separately; the
+value `null` matches only a reset (never the text "null"), `*` matches every value and resets.
 
 How far a token may go is up to you:
 

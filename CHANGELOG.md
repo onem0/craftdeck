@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.1] – 2026-12-01
+
+### Security
+- MCP limits of the form `key=value` (module settings, module action parameters, gamerules) compared `key=value` as
+  one text, so a `*` in the key could reach into the value: `motd.*=x` also allowed `motd.line1` = `"y=x"`. Key and
+  value are now matched separately.
+- A reset (`null`) and the text `"null"` looked the same to the limits, so `*=null` ("only resets") also allowed
+  setting a text to `null`. A reset now has its own form: the value `null` in a pattern matches only resets, `*`
+  matches values and resets. Text values with a NUL character are refused.
+
 ## [0.8.0] – 2026-12-01
 
 ### Added
