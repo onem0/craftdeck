@@ -7,7 +7,11 @@
 // like a client, checks what is allowed and what is refused (and that refusals are audited), then deletes the tokens
 // and restores the MCP switch. It adds and removes the player "McpTestPlayer" on the whitelist of <server>, and
 // creates (and removes again) a few files and symlinks named mcp-test-* in its directory when it runs on that machine.
+// For the module settings it registers a test module "mcp-test" through the SDK with a service token it adds for
+// <server> in the node's database (an existing token of <server> is restored afterwards) and forgets it again.
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 
@@ -212,6 +216,56 @@ try {
   await refused('LuckPerms node "*"', 'set_player_permission', { user: PLAYER, node: '*' })
   const plugins = await call(limited.secret, 'list_plugins', { server: SERVER })
   check('list_plugins', !plugins.isError && Array.isArray(plugins.json), plugins.text)
+
+  // ---- module settings and actions with a real (test) module
+  const db = new DatabaseSync(join(HOME, 'data', 'craftdeck.db'))
+  db.exec('PRAGMA busy_timeout = 3000')
+  const oldSvc = db.prepare('SELECT hash, created FROM service_tokens WHERE service = ?').get(SERVER)
+  const svcToken = randomBytes(32).toString('base64url')
+  db.prepare('INSERT INTO service_tokens(service, hash, created) VALUES(?,?,?) ON CONFLICT(service) DO UPDATE SET hash = excluded.hash').run(SERVER, createHash('sha256').update(svcToken).digest('hex'), new Date().toISOString())
+  try {
+    const field = (key, type, extra = {}) => ({ key, type, label: { en: key }, ...extra })
+    const reg = await fetch(`${BASE}/api/v1/sdk/module`, {
+      method: 'POST', headers: { authorization: `Bearer ${svcToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'mcp-test', name: 'MCP test', hasStatus: false, schema: { sections: [{ id: 'main', label: { en: 'Main' }, fields: [field('motd.line1', 'string'), field('maintenance.enabled', 'bool', { default: false }), field('slots', 'int', { min: 1, max: 100, default: 20 }), field('other', 'string')] }] }, actions: [{ id: 'reward', label: 'Reward', params: { sections: [{ id: 'p', label: { en: 'P' }, fields: [field('amount', 'int')] }] } }] })
+    })
+    check('test module registered through the SDK', reg.ok, await reg.text())
+    const mod = await token('mcp-test-modules', {
+      'module.read': { targets: ['mcp-test'] },
+      'module.settings': { targets: ['mcp-test'], limits: { keys: ['motd.*', 'maintenance.enabled=false', 'mcp-test/slots'], scopes: ['network', `service:${SERVER}`] } },
+      'module.action': { targets: ['mcp-test/reward'], limits: { params: ['amount=?'], services: [SERVER] } }
+    })
+    const mcall = (tool, args) => call(mod.secret, tool, args)
+    const ok = async (name, tool, args) => { const r = await mcall(tool, args); check(`${name} passes`, !r.isError && !r.protocolError, r.text || JSON.stringify(r)); return r }
+    const no = async (name, tool, args, re = /Not allowed/) => { const r = await mcall(tool, args); check(`${name} is refused`, r.isError && re.test(r.text), r.text || JSON.stringify(r)) }
+    const values = async () => (await mcall('get_module', { module: 'mcp-test' })).json?.values || {}
+    await ok('motd.line1 (motd.*)', 'set_module_settings', { module: 'mcp-test', values: { 'motd.line1': 'Hello' } })
+    await ok('maintenance.enabled=false (that value)', 'set_module_settings', { module: 'mcp-test', values: { 'maintenance.enabled': false } })
+    await ok('slots (mcp-test/slots)', 'set_module_settings', { module: 'mcp-test', values: { slots: 50 } })
+    const net = (await values()).network || {}
+    check('the values are stored', net['motd.line1'] === 'Hello' && net['maintenance.enabled'] === false && net.slots === 50 && Object.keys(net).length === 3, JSON.stringify(net))
+    await no('maintenance.enabled=true (other value)', 'set_module_settings', { module: 'mcp-test', values: { 'maintenance.enabled': true } })
+    await no('another setting', 'set_module_settings', { module: 'mcp-test', values: { other: 'x' } })
+    await no('one allowed and one other setting at once', 'set_module_settings', { module: 'mcp-test', values: { 'motd.line1': 'x', other: 'x' } })
+    await no('slots 500 (the module allows at most 100)', 'set_module_settings', { module: 'mcp-test', values: { slots: 500 } }, /maximum 100/)
+    await no('scope group:lobby (not allowed)', 'set_module_settings', { module: 'mcp-test', scope: 'group', scopeId: 'lobby', values: { 'motd.line1': 'x' } })
+    await ok(`scope service:${SERVER}`, 'set_module_settings', { module: 'mcp-test', scope: 'service', scopeId: SERVER, values: { 'motd.line1': 'Only here' } })
+    const res = (await mcall('get_module', { module: 'mcp-test', service: SERVER })).json?.resolvedFor?.values
+    check('get_module shows what the service gets (service scope wins)', res?.['motd.line1'] === 'Only here' && res?.slots === 50, JSON.stringify(res))
+    await ok('reset with null', 'set_module_settings', { module: 'mcp-test', scope: 'service', scopeId: SERVER, values: { 'motd.line1': null } })
+    check('the reset value is gone', !(await values())[`service:${SERVER}`]?.['motd.line1'])
+    await no('another module', 'set_module_settings', { module: 'bridge', values: { 'motd.line1': 'x' } })
+    const act = await mcall('run_module_action', { module: 'mcp-test', action: 'reward', params: { amount: 5 }, service: SERVER })
+    check('action reward amount=5 passes the policy', !/Not allowed/.test(act.text || ''), act.text)
+    await no('action amount=50', 'run_module_action', { module: 'mcp-test', action: 'reward', params: { amount: 50 }, service: SERVER })
+    await no('action without a service', 'run_module_action', { module: 'mcp-test', action: 'reward', params: { amount: 5 } })
+    await no('action with another parameter', 'run_module_action', { module: 'mcp-test', action: 'reward', params: { amount: 5, target: 'x' }, service: SERVER })
+  } finally {
+    await api('DELETE', '/modules/mcp-test', { settings: true }).catch(() => {})
+    if (oldSvc) db.prepare('UPDATE service_tokens SET hash = ?, created = ? WHERE service = ?').run(oldSvc.hash, oldSvc.created, SERVER)
+    else db.prepare('DELETE FROM service_tokens WHERE service = ?').run(SERVER)
+    db.close()
+  }
 
   // ---- reading: overview limited to one server, files by path, credentials masked
   const reader = await token('mcp-test-reader', { 'overview.read': { targets: [SERVER] }, 'server.logs': { targets: [SERVER] }, 'files.read': { targets: [SERVER], paths: ['server.properties'] } })

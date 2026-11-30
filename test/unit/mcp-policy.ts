@@ -3,7 +3,7 @@
 import * as policy from '../../panel/server/utils/mcp-policy.ts'
 const {
   normalizePermissions, serverAllowed, targetAllowed, actionAllowed, commandAllowed, pathAllowed, folderVisible, maskCredentials, MCP_PERMISSIONS,
-  limitsViolation, mcpGrantsFromV1, mcpPermission
+  limitsViolation, mcpGrantsFromV1, mcpPermission, limitText
 } = policy
 // mcp-tokens.ts uses the policy through Nitro's auto-imports – provide them as globals for this test
 Object.assign(globalThis, policy)
@@ -85,6 +85,29 @@ check('temporary only (permanent = unlimited)', [lim('lp.user.group.add', { maxD
 check('server contexts ("global" = none)', [lim('lp.user.group.add', { contexts: ['lobby'] }, { contexts: 'lobby' }), lim('lp.user.group.add', { contexts: ['lobby'] }, { contexts: 'global' }) !== null], [null, true])
 check('nodes and values', [lim('lp.user.node.set', { nodes: ['essentials.fly', 'essentials.home*'] }, { nodes: 'essentials.homes.multiple', values: 'true' }), lim('lp.user.node.set', { nodes: ['essentials.fly'] }, { nodes: '*' }) !== null, lim('lp.user.node.set', { nodes: ['essentials.fly'], values: ['true'] }, { nodes: 'essentials.fly', values: 'false' }) !== null], [null, true, true])
 check('module setting keys: every key of a change', [lim('module.settings', { keys: ['motd.*'] }, { keys: ['motd.line1', 'motd.line2'] }), lim('module.settings', { keys: ['motd.*'] }, { keys: ['motd.line1', 'maintenance.enabled'] }) !== null, lim('module.settings', { scopes: ['task'] }, { scopes: 'network' }) !== null], [null, true, true])
+const ms = { keys: ['motd.*', 'maintenance.enabled=false', 'shop/prices.*', 'motd.link=https://*'] }
+check('module settings: key, key=value, module/key', [
+  lim('module.settings', ms, { keys: ['bridge/motd.line1=Hello'] }), lim('module.settings', ms, { keys: ['bridge/maintenance.enabled=false'] }),
+  lim('module.settings', ms, { keys: ['shop/prices.apple=5'] }), lim('module.settings', ms, { keys: ['bridge/motd.link=https://example.org/a'] }),
+  lim('module.settings', ms, { keys: ['bridge/motd.line1=null'] })
+], [null, null, null, null, null])
+check('module settings: refused', [
+  lim('module.settings', ms, { keys: ['bridge/maintenance.enabled=true'] }), lim('module.settings', ms, { keys: ['bridge/prices.apple=5'] }),
+  lim('module.settings', ms, { keys: ['shop/stock=5'] }), lim('module.settings', ms, { keys: ['bridge/motd.line1=x', 'bridge/slots=5'] })
+].map(x => x !== null), [true, true, true, true])
+check('module settings: "*=null" = only resets', [lim('module.settings', { keys: ['*=null'] }, { keys: ['shop/prices.apple=null', 'bridge/motd.line1=null'] }), lim('module.settings', { keys: ['*=null'] }, { keys: ['shop/prices.apple=5'] }) !== null], [null, true])
+check('module settings: only a reset', [lim('module.settings', { keys: ['motd.line1=null'] }, { keys: ['m/motd.line1=null'] }), lim('module.settings', { keys: ['motd.line1=null'] }, { keys: ['m/motd.line1=x'] }) !== null], [null, true])
+const sc = { scopes: ['network', 'group', 'task:Lob*', 'service:lobby-?'] }
+check('module settings: scopes with ids', [lim('module.settings', sc, { scopes: 'network' }), lim('module.settings', sc, { scopes: 'group:anything' }), lim('module.settings', sc, { scopes: 'task:Lobby' }), lim('module.settings', sc, { scopes: 'service:lobby-1' })], [null, null, null, null])
+check('module settings: other scopes refused', [lim('module.settings', sc, { scopes: 'task:Main' }), lim('module.settings', sc, { scopes: 'service:lobby-10' }), lim('module.settings', { scopes: ['task'] }, { scopes: 'network' })].map(x => x !== null), [true, true, true])
+throws('module settings: invalid scope entry', () => normalizePermissions({ 'module.settings': { limits: { scopes: ['world:x'] } } }), /invalid entry/)
+check('module settings: 0.7 scopes still valid', normalizePermissions({ 'module.settings': { limits: { scopes: ['task', 'service'] } } }), { 'module.settings': { limits: { scopes: ['task', 'service'] } } })
+check('module actions: parameters and services', [
+  lim('module.action', { params: ['amount=?', 'reason'] }, { params: ['amount=5', 'reason=late'] }), lim('module.action', { params: ['amount=?'] }, { params: ['amount=50'] }) !== null,
+  lim('module.action', { params: ['amount=?'] }, { params: ['target=Steve'] }) !== null, lim('module.action', { params: ['amount=?'] }, { params: [] }),
+  lim('module.action', { services: ['lobby-*'] }, { services: 'lobby-2' }), lim('module.action', { services: ['lobby-*'] }, { services: 'main' }) !== null
+], [null, true, true, null, null, true])
+check('values as limits see them', [limitText('x'), limitText(5), limitText(false), limitText(null), limitText(['a', 1]), limitText({ x: 1 })], ['x', '5', 'false', 'null', '["a",1]', '{"x":1}'])
 check('messages and length', [lim('network.broadcast', { messages: ['[Event] *'], maxLength: 50 }, { messages: '[Event] Start!', maxLength: 14 }), lim('network.broadcast', { messages: ['[Event] *'] }, { messages: 'Free stuff' }) !== null, lim('network.broadcast', { maxLength: 5 }, { maxLength: 6 }) !== null], [null, true, true])
 check('log files and lines', [lim('server.logs', { files: ['latest.log'], maxLines: 200 }, { files: 'latest.log', maxLines: 100 }), lim('server.logs', { files: ['latest.log'] }, { files: '2026-11-30-1.log.gz' }) !== null, lim('server.logs', { maxLines: 200 }, { maxLines: 201 }) !== null], [null, true, true])
 check('console commands through limits', [lim('server.command', { commands: ['say *'] }, { commands: 'say hi' }), lim('server.command', { commands: ['say *'] }, { commands: 'op x' }) !== null], [null, true])
