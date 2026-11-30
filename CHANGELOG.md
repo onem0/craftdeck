@@ -5,6 +5,23 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- **More server software:** tasks and the new-server wizard run **Paper, Purpur, Folia, Fabric or vanilla** (plus
+  Velocity as the proxy). One registry (`software.ts`) says where each jar comes from and what works on it – see
+  docs/concepts.md#server-software.
+  - Purpur from api.purpurmc.org (md5), vanilla from Mojang's version manifest (sha1), Folia from the PaperMC Fill API
+    (sha256), Fabric through its installer from maven.fabricmc.net (sha256) on top of the vanilla jar; the Fabric
+    loader and its libraries are prepared once per loader version and linked into services like the Paper runtime.
+  - Fabric services behind the proxy get FabricProxy-Lite and the Fabric API (Modrinth, sha512) and the forwarding
+    secret through the environment; their extensions are **mods** (`mods/`, Modrinth search for Fabric mods).
+  - Vanilla has no proxy forwarding: vanilla servers and services are servers of their own (online mode, all
+    interfaces, not registered at the proxy, not allowed in a fallback group, no autoscaling).
+  - Software that cannot load the craftdeck bridge (Folia, Fabric, vanilla) runs without SDK modules on the service;
+    behind the proxy its players are still tracked by the proxy bridge. LuckPerms goes into Paper, Purpur, Folia and
+    Velocity. RCON, console, players, worlds and `server.properties` work on every Minecraft server.
+  - `GET /api/v1/software`, `GET /api/v1/software/:type/versions`, `craftdeck software [<type>]`,
+    `craftdeck server create --type …`; version suggestions per software in the task editor and the wizard.
+- SDK: `ServiceInfo.type` names the software, `ServiceInfo.proxied()` says whether a service is reachable through the
+  proxy. The Velocity bridge registers every dynamic service that is (before: only Paper).
 - **YAML editor** in the panel's file editor (servers, templates, plugin configs): `.yml`/`.yaml` files open as a
   tree of keys with a fitting input per value – switches for booleans, number fields, text fields, collapsible
   sections and lists, the file's comments as help, search, add/remove keys and list items, undo. A switch next to
@@ -20,6 +37,13 @@ All notable changes to this project are documented here. The format follows [Kee
     returns a ZIP for a folder (secret files are left out).
 
 ### Changed
+- **Memory is typed, not picked:** the new-server wizard and the setup dialog take any size like `512M`, `1536M`
+  or `2G` (also `2g`, `512 MB`) instead of a list of whole gigabytes – the same as the task editor; whole MB/GB,
+  at least 128M.
+- A wizard server that is not behind the proxy is created with online mode and listens on all interfaces (before:
+  online mode off and 127.0.0.1 when no proxy existed).
+- The update check of a server works for every software with builds (Paper, Purpur, Folia, Velocity) and shows the
+  hash of the source.
 - File uploads into templates accept any file name that is a plain name (before: only letters, digits, `.`, `-`, `_`
   and spaces); new folders and rename targets are checked the same way. Deleting or moving the template folder
   itself through the file routes is refused, and so is moving a folder into itself.

@@ -28,10 +28,12 @@ craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1
   server jvm <id> [--xms 512M] [--xmx 2G] [--flags "-XX:+UseG1GC ..."]
   server priority <id> [--cpus 0,1] [--weight 400] [--memlow 10G]
   server autostart <id> on|off
-  server update-check <id> | update <id>   Paper/Velocity build (Fill API, sha256, old jar kept)
-  server create --id ID --name N --version 26.3 --memory 2G [--port P] [--no-velocity] [--try] [--autostart] --eula
+  server update-check <id> | update <id>   build of Paper/Purpur/Folia/Velocity (hash verified, old jar kept)
+  server create --id ID --name N [--type paper|purpur|folia|fabric|vanilla] --version 26.3 --memory 2G|512M
+                [--port P] [--no-velocity] [--try] [--autostart] --eula      (vanilla is never behind the proxy)
+  software [<type>]                        server software craftdeck runs, or the versions of one
   server remove <id> --confirm <id>        stops, unregisters, archives the directory
-  server register --id ID --type paper|velocity --dir PATH [--name N] [--role proxy|lobby|main|server] [--tmux S] [--port P] [--velocity-name N]
+  server register --id ID --type paper|purpur|folia|fabric|vanilla|velocity --dir PATH [--name N] [--role proxy|lobby|main|server] [--tmux S] [--port P] [--velocity-name N]
   server unregister <id>                   only removes it from the panel (nothing on disk changes)
   priority apply                           apply all CPU/RAM priorities (servers and extra tmux sessions)
   file list <id> [path] | file get <id> <path> | file put <id> <path> <localfile>

@@ -114,7 +114,9 @@ craftdeck module set greeter max-players=50 --scope task:Lobby
 
 ```java
 Craftdeck cd = Craftdeck.get();
-ServiceInfo me = cd.self();                       // name "lobby-1", task "Lobby", groups, port, state, players
+ServiceInfo me = cd.self();                       // name "lobby-1", task "Lobby", groups, port, state, players,
+                                                  // type (paper, purpur, folia, fabric, vanilla, velocity),
+                                                  // proxied() = reachable through the proxy (not vanilla)
 cd.group("main").filter(GroupInfo::online)        // is any service of the group running?
     .ifPresent(g -> …);
 cd.sendPlayer(player.getUniqueId(), "group:main"); // best service of the group (through the proxy)

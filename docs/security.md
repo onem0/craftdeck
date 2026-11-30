@@ -48,9 +48,12 @@ craftdeck controls game servers – whoever can use it can run console commands.
   Line breaks are rejected, so one request is always one command.
 - **Inputs that become commands** (player names, gamerules, world names, JVM flags, task/group/template names,
   module settings) are validated with strict patterns or against the module's settings schema.
-- **Downloads** (Paper/Velocity jars, Modrinth plugins – also into templates) only from `fill-data.papermc.io` and
-  `cdn.modrinth.com`, with mandatory hash verification (sha256 / sha512) before the file is moved into place. The
-  shared jar cache is only filled with verified files. The User-Agent contains no personal data.
+- **Downloads** (server jars, Modrinth plugins and mods – also into templates) only from `fill-data.papermc.io`,
+  `api.purpurmc.org`, `piston-data.mojang.com`, `maven.fabricmc.net` and `cdn.modrinth.com`, with mandatory
+  verification against the hash the source publishes (Fill and the Fabric installer: sha256, Modrinth: sha512,
+  Mojang: sha1, Purpur: md5 – Purpur publishes nothing stronger) before the file is moved into place. The shared jar
+  cache is only filled with verified files. The Fabric installer then fetches the loader libraries from Fabric's own
+  maven itself. The User-Agent contains no personal data.
 - **Destructive actions** never delete your data: removed servers, templates, worlds and plugins are moved to
   `~/.craftdeck/archive`, `world-archive/` or `~/.craftdeck/backups`. Only dynamic services (fresh copies of their
   templates) are deleted when they stop – use deployments to keep files from them.

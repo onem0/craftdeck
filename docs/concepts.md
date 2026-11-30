@@ -1,7 +1,7 @@
 # Concepts
 
-craftdeck is a small, self-hosted Minecraft cloud in the spirit of CloudNet: it runs **services** (Paper servers
-and Velocity proxies) from **tasks** and **templates** on a **node**, keeps them running, scales them with the player
+craftdeck is a small, self-hosted Minecraft cloud in the spirit of CloudNet: it runs **services** (Minecraft servers –
+Paper, Purpur, Folia, Fabric or vanilla – and the Velocity proxy) from **tasks** and **templates** on a **node**, keeps them running, scales them with the player
 count and gives plugins an API to the whole network. It has no game rules of its own: who may join what, lobbies,
 countdowns, permissions and so on are plugins that talk to the cloud through the [SDK](sdk.md).
 
@@ -25,7 +25,7 @@ countdowns, permissions and so on are plugins that talk to the cloud through the
 | **Node** | A machine that runs services. It has a RAM budget (the sum of `-Xmx` of its services may not exceed it), a game port range and an RCON port range for dynamic services, a maximum service count and a services folder. Today the node is the machine the panel runs on (`local`); the data model already has an `address` and a `remote` field for node agents. |
 | **Template** | A folder `~/.craftdeck/templates/<group>/<name>/` with files that are copied into a service before it starts (plugins, configs, a world). Templates are applied in order; later ones overwrite earlier ones. They can be created from a running server, edited in the panel (file browser, ZIP upload, world upload with checks, Modrinth install) and never contain secrets (`*.env`, `forwarding.secret`, `.craftdeck/` are excluded when copying and refused when uploading). |
 | **Group** | A set of tasks that share templates, JVM flags, `server.properties` overrides, environment variables and a default restart policy. A group can be a **fallback** group: players join it first and land on it when they are kicked from elsewhere. Group names are what the proxy and plugins use (`group:lobby`). |
-| **Task** | The recipe for services: type (`paper` / `velocity`), version and build, memory, groups (the first is the main group), templates, min/max services, start order, restart policy, autoscaling, environment, maintenance flag. |
+| **Task** | The recipe for services: type (the [server software](#server-software): `paper`, `purpur`, `folia`, `fabric`, `vanilla`, `velocity`), version and build, memory, groups (the first is the main group), templates, min/max services, start order, restart policy, autoscaling, environment, maintenance flag. |
 | **Service** | A running (or stopped) instance of a task, e.g. `lobby-1`. Each service has its own tmux session, port, RCON port, `start.sh` and `.craftdeck/service.json` (identity and SDK token, mode 600). |
 | **Static task** | Exactly one service in a persistent folder. An existing server can be adopted as a static task without moving or copying anything (`staticServiceId` = the registered server id, or `staticDir` = its folder). Typical: the proxy and a survival world. |
 | **Dynamic task** | Services are created fresh from the templates in `services/tmp/<id>-<random>/`, started, and deleted when they stop. Optional **deployments** copy selected paths back into a template when a dynamic service stops. Typical: lobbies, mini games. |
@@ -34,15 +34,41 @@ countdowns, permissions and so on are plugins that talk to the cloud through the
 
 1. The manager sees that a task needs another service (`minServices`, autoscaling or a replacement).
 2. It checks the node's RAM budget and the task's `maxServices`, picks free ports and a new id (`lobby-2`).
-3. The server jar comes from the shared cache (`~/.craftdeck/cache/jars`, PaperMC Fill API with sha256). For Paper
-   the patched runtime (libraries, versions) is prepared once per build and linked into each service, so a new
-   service starts in seconds.
+3. The server jar comes from the shared cache (`~/.craftdeck/cache/jars`, hash-verified – see
+   [server software](#server-software)). For Paperclip jars (Paper, Purpur, Folia) the patched runtime (libraries,
+   versions) is prepared once per build, for Fabric the loader and its libraries once per loader version; both are
+   linked into each service, so a new service starts in seconds.
 4. Group templates, then task templates are copied in; `server.properties` gets the port, RCON on 127.0.0.1 and the
-   overrides; the Paper bridge plugin is added; `start.sh` is written with the JVM flags and environment.
+   overrides; the bridge plugin is added (where the software can load it); `start.sh` is written with the JVM flags
+   and environment.
 5. The service starts in its own tmux session in its own systemd scope (outside the panel's cgroup), registers at
    the node through the bridge and is added to the proxy.
 6. When it stops (panel, CLI, `/stop`, crash), its players are moved to a fallback service, deployments are copied
    back and the folder is removed. The restart policy decides whether a fresh one is started.
+
+## Server software
+
+A task (and a server made with the wizard) runs one of these. The jar is always downloaded from the project itself
+and checked against the hash the project publishes before it is used.
+
+| Type | Behind the proxy | Bridge on the service (SDK) | LuckPerms | Plugins / mods | Jar from |
+|---|---|---|---|---|---|
+| `paper` | yes (Paper config, modern forwarding) | yes | yes | plugins (Modrinth) | PaperMC Fill API, sha256 |
+| `purpur` | yes (Paper config) | yes | yes | plugins (Modrinth) | api.purpurmc.org, md5 (the only hash Purpur publishes) |
+| `folia` | yes (Paper config) | no – Folia only loads plugins marked for it | yes | plugins (Modrinth, Folia only) | PaperMC Fill API, sha256 |
+| `fabric` | yes – craftdeck adds FabricProxy-Lite + Fabric API (Modrinth, sha512) | no | no | mods (Modrinth) | Fabric installer from maven.fabricmc.net (sha256) + the vanilla jar from Mojang (sha1) |
+| `vanilla` | **no** – vanilla has no proxy forwarding | no | no | – | Mojang version manifest, sha1 |
+| `velocity` | is the proxy | yes | yes | plugins (Modrinth) | PaperMC Fill API, sha256 |
+
+- **Vanilla services are servers of their own:** online mode, `server-ip` empty (all interfaces), their port from the
+  node's game port range, not registered at the proxy and not allowed in a fallback group. Players connect to them
+  directly (`host:port`). The proxy does not see their players, so a vanilla task cannot autoscale.
+- **Without the bridge on the service** (Folia, Fabric) it still runs, restarts, is registered at the proxy and its
+  players are tracked by the proxy (fallback, `/cloud send`, autoscaling work), but plugins on it cannot use the SDK
+  (no modules, settings or status from that service).
+- The software of a task is chosen when it is created. Paper, Purpur, Folia and Velocity builds can be pinned
+  (`build`); Fabric always takes the newest stable loader, vanilla has no builds.
+- Versions per software: `GET /api/v1/software/<type>/versions`, `craftdeck software <type>`.
 
 ## Restart policies
 

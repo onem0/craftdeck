@@ -65,12 +65,14 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `PUT` | `/api/v1/servers/:id/priority` | CPU cores / weight / MemoryLow (body: cpus, weight, memoryLow) – applied immediately |
 | `POST` | `/api/v1/priority/apply` | Apply all CPU/RAM priorities (servers and extra tmux sessions) |
 | `PUT` | `/api/v1/servers/:id/settings` | Panel settings of a server (body: name, autostart, stopWarningSeconds) |
-| `GET` | `/api/v1/servers/:id/update` | Paper/Velocity build check (PaperMC Fill API) |
+| `GET` | `/api/v1/servers/:id/update` | Build check of the server jar (Paper, Purpur, Folia, Velocity) |
 | `POST` | `/api/v1/servers/:id/update` | Install the latest stable build of the same version (old jar kept) (job) |
-| `POST` | `/api/v1/servers/register` | Register an existing server directory (body: id, name, type paper\|velocity, role, dir, tmux, port, velocityName?) |
+| `POST` | `/api/v1/servers/register` | Register an existing server directory (body: id, name, type paper\|purpur\|folia\|fabric\|vanilla\|velocity, role, dir, tmux, port, velocityName?) |
+| `GET` | `/api/v1/software` | Server software craftdeck can run (type, label, behind the proxy, bridge, LuckPerms, plugins/mods, source) |
+| `GET` | `/api/v1/software/:type/versions` | Versions of a server software, newest first (vanilla/Fabric: releases) |
 | `DELETE` | `/api/v1/servers/:id/registry` | Unregister a server from the panel (files and process are not touched) |
-| `GET` | `/api/v1/wizard/options` | Data for the new-server wizard (versions, free ports) |
-| `POST` | `/api/v1/servers` | Create a new Paper server (wizard) (job) |
+| `GET` | `/api/v1/wizard/options` | Data for the new-server wizard (server software, Paper versions, free ports) |
+| `POST` | `/api/v1/servers` | Create a new server (wizard; body: id, name, type paper\|purpur\|folia\|fabric\|vanilla, mcVersion, memory like `2G` or `512M`, …) (job) |
 | `DELETE` | `/api/v1/servers/:id` | Remove a server: stop, unregister, archive the directory (body: confirm = id) (job) |
 | `GET` | `/api/v1/servers/:id/plugins` | Installed plugins (enabled + plugins-disabled) |
 | `POST` | `/api/v1/servers/:id/plugins/:file/enable` | Enable a plugin (move from plugins-disabled) – restart needed |

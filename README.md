@@ -2,8 +2,8 @@
 
 # craftdeck
 
-**A small, self-hosted Minecraft cloud – nodes, templates, tasks and services for Paper and Velocity – with a web
-panel, a CLI, a network API and a plugin SDK.**
+**A small, self-hosted Minecraft cloud – nodes, templates, tasks and services for Paper, Purpur, Folia, Fabric,
+vanilla and Velocity – with a web panel, a CLI, a network API and a plugin SDK.**
 
 Static and dynamic services · restart policies · autoscaling · fallback groups · plugin settings in the panel · any
 systemd Linux (x86_64 / ARM64)
@@ -41,8 +41,10 @@ reload.
   Modrinth install, copy from a running server, never containing secrets); groups with shared templates, JVM flags,
   `server.properties`, environment and fallback flag; tasks with min/max services, start order, autoscaling and
   maintenance; dynamic services from templates with deployments back into templates; static services in existing
-  folders. Shared jar cache (PaperMC Fill API, sha256) and a shared Paper runtime per build – a new service starts
-  in seconds.
+  folders. Server software per task: Paper, Purpur, Folia, Fabric (behind the proxy through FabricProxy-Lite) or
+  vanilla (its own server) – see [server software](docs/concepts.md#server-software). Shared jar cache (every jar
+  checked against the hash its project publishes) and a shared Paperclip/Fabric runtime per build – a new service
+  starts in seconds.
 - **Restart policies** like CloudNet – `always` / `on-crash` / `never`, delay, maximum restarts per time window,
   behaviour in maintenance; per group, task and service. Dynamic services are replaced by fresh ones, static ones
   restarted. Deliberate stops are always respected.
