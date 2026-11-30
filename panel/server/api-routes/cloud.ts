@@ -1,6 +1,6 @@
 // Cloud routes: nodes, groups, tasks, services, templates, network maintenance.
 import { createReadStream, existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
-import { basename, join, sep } from 'node:path'
+import { basename, join, relative, sep } from 'node:path'
 
 export function registerCloudRoutes (): void {
   route('GET', '/cloud', 'Cloud overview: nodes (RAM use), groups, tasks, services with state and players, recent events', () => cloudOverview())
@@ -237,7 +237,11 @@ export function registerCloudRoutes (): void {
     const b = await body<{ from: string; to: string }>(event)
     const toRel = checkNewPath(str(b.to, 'to', 500), 'to')
     noSecret(toRel)
-    const from = safePath(dir, str(b.from, 'from', 500)), to = safePath(dir, toRel)
+    // the source is checked like the target: a secret file must not be renamed into a readable one
+    const fromRel = str(b.from, 'from', 500)
+    noSecret(fromRel)
+    const from = safePath(dir, fromRel), to = safePath(dir, toRel)
+    noSecret(relative(realpathSync(dir), from))
     if (from === realpathSync(dir)) throw createError({ statusCode: 400, statusMessage: 'the template folder itself cannot be moved' })
     if (!existsSync(from)) throw createError({ statusCode: 404, statusMessage: 'not found' })
     if (existsSync(to)) throw createError({ statusCode: 409, statusMessage: 'target exists' })
