@@ -6,7 +6,8 @@ import { chmodSync } from 'node:fs'
 
 let db: DatabaseSync | null = null
 
-const MIGRATIONS: string[] = [
+/** SQL, or a function for migrations that convert data. Each one runs in a transaction together with user_version. */
+const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS audit (
      id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -55,13 +56,25 @@ const MIGRATIONS: string[] = [
      hash TEXT NOT NULL UNIQUE,
      prefix TEXT NOT NULL,
      enabled INTEGER NOT NULL DEFAULT 1,
-     permissions TEXT NOT NULL, -- JSON: {permission: {targets?, commands?, paths?}}
+     permissions TEXT NOT NULL, -- JSON: {permission: {targets?, commands?, paths?}} (format 1, 0.6.x; '{}' since 0.7)
      expires TEXT,
      created TEXT NOT NULL,
      updated TEXT NOT NULL,
      last_used TEXT,
      last_ip TEXT
-   );`
+   );`,
+  // MCP permissions in format 2 ({permission: {targets?, limits?}}, see mcp-policy.ts) in their own column. Tokens of
+  // 0.6 keep exactly what they could do (world.time_weather -> world.time + world.weather, command and path patterns
+  // -> limits). The old column is emptied, so an older craftdeck sees tokens without permissions (fail closed).
+  (d) => {
+    d.exec('ALTER TABLE mcp_tokens ADD COLUMN grants TEXT')
+    const upd = d.prepare('UPDATE mcp_tokens SET grants = ?, permissions = ? WHERE id = ?')
+    for (const r of d.prepare('SELECT id, permissions, updated FROM mcp_tokens').all() as { id: string; permissions: string; updated: string }[]) {
+      let v1: unknown = {}
+      try { v1 = JSON.parse(r.permissions) } catch {}
+      upd.run(grantsColumn(mcpGrantsFromV1(v1), r.updated), '{}', r.id)
+    }
+  }
 ]
 
 export function useDb (): DatabaseSync {
@@ -73,8 +86,17 @@ export function useDb (): DatabaseSync {
   try { chmodSync(file, 0o600) } catch {}
   const row = db.prepare('PRAGMA user_version').get() as { user_version: number }
   for (let v = row.user_version; v < MIGRATIONS.length; v++) {
-    db.exec(MIGRATIONS[v]!)
-    db.exec(`PRAGMA user_version = ${v + 1}`)
+    const m = MIGRATIONS[v]!
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      if (typeof m === 'function') m(db)
+      else db.exec(m)
+      db.exec(`PRAGMA user_version = ${v + 1}`)
+      db.exec('COMMIT')
+    } catch (e) {
+      db.exec('ROLLBACK')
+      throw e
+    }
   }
   return db
 }

@@ -20,6 +20,7 @@ for (let i = 0; i < argv.length; i++) {
     else flags[k] = true
     if (k === 'action') (flags.actions ||= []).push(flags[k])
     if (k === 'allow') (flags.allows ||= []).push(flags[k])
+    if (k === 'limit') (flags.limits ||= []).push(flags[k])
   } else args.push(a)
 }
 const JSON_OUT = !!flags.json
@@ -172,12 +173,15 @@ const HELP = `craftdeck – manage the Minecraft network (panel CLI, talks to ${
   mcp status | on | off                    MCP server at /mcp for AI assistants (docs/mcp.md): on/off, endpoints, tokens
   mcp permissions                          what a token can be allowed: permission ids, risk, limits, tools
   mcp token list | show <token>            <token> = name or id
-  mcp token create <name> --allow PERM[=TARGET,...] [--allow ...] [--commands "say *;list"] [--paths "plugins/X;server.properties"]
-                   [--perms JSON] [--expires ISO] [--disabled]     prints the token once
+  mcp token create <name> --allow PERM[=TARGET,...] [--allow ...] [--limit PERM:KEY=VALUE ...] [--perms JSON]
+                   [--expires ISO] [--disabled]                   prints the token once
   mcp token set <token> [--allow ... | --perms JSON] [--name N] [--expires ISO|never] [--enable|--disable]
                                            --allow/--perms replace all permissions of the token
   mcp token regenerate <token> | delete <token>
-                                           e.g. --allow player.whitelist.add=main,lobby-* --allow server.command=main --commands "say *;list"
+       limits (craftdeck mcp permissions): lists with ";" between entries, numbers, true, ranges MIN..MAX, e.g.
+       --allow world.gamerule=main --limit "world.gamerule:changes=keep_inventory;advance_time=false"
+       --allow player.kick --limit "player.kick:protectedPlayers=Owner;Admin*" --limit player.kick:reasonRequired=true
+       --allow server.command=main --commands "say *;list"   (= --limit "server.command:commands=say *;list")
   rules list | show <id> | enable|disable|run|delete <id>
   rules add --name N (--at ISO | --cron "0 4 * * *") --action '{"type":"broadcast","message":"Hi"}' [--action ...] [--enabled] [--no-catch-up]
                                            actions: command {server,command} | broadcast {message} | start|stop|restart {server}
@@ -730,23 +734,38 @@ async function proxyCmd (c, r) {
   }
 }
 
-/** --allow PERM[=targets] (repeatable), --commands "a;b" (server.command), --paths "a;b" (files.read) or --perms JSON. */
+/**
+ * --allow PERM[=targets] (repeatable), --limit PERM:KEY=VALUE (repeatable; the panel checks and converts the value),
+ * --commands "a;b" (server.command) and --paths "a;b" (files.read) as before – or everything as --perms JSON.
+ */
 function mcpPermissions () {
   if (flags.perms) { try { return JSON.parse(flags.perms) } catch (e) { die(`--perms: ${e.message}`) } }
-  if (!flags.allows) return undefined
-  const split = v => String(v).split(';').map(x => x.trim()).filter(Boolean)
+  if (!flags.allows) { if (flags.limits) die('--limit needs the permission in --allow too'); return undefined }
   const perms = {}
   for (const a of flags.allows) {
     if (a === true) die('--allow needs a permission (craftdeck mcp permissions)')
     const i = a.indexOf('=')
     const id = i < 0 ? a : a.slice(0, i)
-    const g = {}
-    if (i > 0) g.targets = a.slice(i + 1).split(',').map(x => x.trim()).filter(Boolean)
-    if (id === 'server.command') g.commands = flags.commands ? split(flags.commands) : die('server.command needs --commands "say *;list" (patterns, ";" between them)')
-    if (id === 'files.read' && flags.paths) g.paths = split(flags.paths)
-    perms[id] = g
+    perms[id] = i > 0 ? { targets: a.slice(i + 1).split(',').map(x => x.trim()).filter(Boolean) } : {}
   }
+  const limit = (id, key, value) => {
+    if (!perms[id]) die(`--limit ${id}:${key}: ${id} is not in --allow`)
+    ;(perms[id].limits ||= {})[key] = value
+  }
+  for (const l of flags.limits || []) {
+    const m = l === true ? null : /^([\w.]+):(\w+)=([\s\S]*)$/.exec(l)
+    if (!m) die('--limit PERM:KEY=VALUE, e.g. --limit "world.gamerule:changes=keep_inventory;advance_time=false"')
+    limit(m[1], m[2], m[3])
+  }
+  if (flags.commands) limit('server.command', 'commands', flags.commands)
+  if (flags.paths) limit('files.read', 'paths', flags.paths)
   return perms
+}
+
+/** "perm=targets{key:value,...}" for tables. */
+function grantText (p, g) {
+  const lim = Object.entries(g.limits || {}).map(([k, v]) => `${k}:${Array.isArray(v) ? v.join(';') : typeof v === 'object' ? `${v.min ?? ''}..${v.max ?? ''}` : v}`)
+  return p + (g.targets ? `=${g.targets.join(',')}` : '') + (lim.length ? `{${lim.join(' ')}}` : '')
 }
 
 function printSecret (t, endpoints) {
@@ -763,7 +782,7 @@ async function mcpCmd (c, r) {
     const d = await info()
     return d.tokens.find(x => x.id === ref || x.name.toLowerCase() === String(ref).toLowerCase()) || die(`unknown MCP token: ${ref}`)
   }
-  const tokenRow = x => ({ name: x.name, id: x.id, state: x.expired ? 'expired' : x.enabled ? 'enabled' : 'disabled', expires: x.expires || 'never', 'last used': x.lastUsed ? `${x.lastUsed} ${x.lastIp || ''}` : '-', permissions: Object.entries(x.permissions).map(([p, g]) => p + (g.targets ? `=${g.targets.join(',')}` : '')).join(' ') || '-' })
+  const tokenRow = x => ({ name: x.name, id: x.id, state: x.expired ? 'expired' : x.enabled ? 'enabled' : 'disabled', expires: x.expires || 'never', 'last used': x.lastUsed ? `${x.lastUsed} ${x.lastIp || ''}` : '-', permissions: Object.entries(x.permissions).map(([p, g]) => grantText(p, g)).join(' ') || '-' })
   switch (c) {
     case 'status': case undefined: return out(await info(), d => {
       console.log(`MCP server: ${d.enabled ? 'on' : 'off'}`)
@@ -773,7 +792,7 @@ async function mcpCmd (c, r) {
       else console.log('no tokens – craftdeck mcp token create <name> --allow ...')
     })
     case 'on': case 'off': return out(await put('/mcp', { enabled: c === 'on' }), v => console.log(`MCP server ${v.enabled ? 'on' : 'off'}`))
-    case 'permissions': return out((await info()).catalog.permissions, ps => table(ps.map(p => ({ permission: p.id, risk: p.risk, 'limit to': p.scope || '', patterns: p.patterns || '', tools: p.tools.map(x => x.name).join(' ') })), ['permission', 'risk', 'limit to', 'patterns', 'tools']))
+    case 'permissions': return out((await info()).catalog.permissions, ps => table(ps.map(p => ({ permission: p.id, risk: p.risk, targets: p.scope || '', limits: (p.limits || []).map(l => `${l.key}(${l.type}${l.required ? ',required' : ''})`).join(' '), tools: p.tools.map(x => x.name).join(' ') })), ['permission', 'risk', 'targets', 'limits', 'tools']))
     case 'token': {
       const [sub, ref] = r
       switch (sub) {

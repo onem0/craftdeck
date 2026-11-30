@@ -1,8 +1,9 @@
-// Tools of the MCP server (docs/mcp.md). Every tool needs one permission of the token (mcp-policy.ts); its limits
-// (servers, tasks, modules, command and path patterns …) are checked before anything runs. Changes go through the
+// Tools of the MCP server (docs/mcp.md). Every tool needs one permission of the token (mcp-policy.ts); its targets
+// (servers, tasks, modules …) and limits on the arguments (which gamerule, which players, …) are checked before
+// anything runs. Changes go through the
 // normal HTTP API – the same validation and jobs as the panel and the CLI – and are written to the audit log with
 // source "mcp" and actor "mcp:<token name>". A tool a token may not use is not listed and cannot be called.
-import { existsSync, realpathSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, openSync, readlinkSync, readSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
 
 export class McpToolError extends Error {
@@ -14,7 +15,10 @@ type Schema = { type: 'object'; properties: Record<string, Record<string, unknow
 export interface ToolCtx {
   token: McpToken
   grant: McpGrant
+  def: McpPermissionDef | undefined
   actor: Actor
+  /** Refuses (and audits) when a value of the call is outside the limits of the grant (mcp-policy.ts). */
+  limits: (call: Record<string, McpCallValue>) => void
   /** Calls the panel's own API as this token (throws McpToolError with the API's message). */
   api: <T = any>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, query?: Record<string, unknown>) => Promise<T>
   /** A registered server inside the token's limits for this permission. */
@@ -53,6 +57,7 @@ const MODULE = { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,47}$', descript
 const LPUSER = { type: 'string', pattern: '^([A-Za-z0-9_]{1,16}|[0-9a-fA-F-]{36})$', description: 'Player name or UUID' }
 const LPGROUP = { type: 'string', pattern: '^[A-Za-z0-9_.-]{1,36}$', description: 'LuckPerms group name' }
 const MAINT = { type: 'string', maxLength: 40, description: '"network" (default), "group:NAME" or "task:NAME"' }
+const NODE = { type: 'string', pattern: '^[A-Za-z0-9_.*-]{1,100}$', description: 'Permission node, e.g. essentials.fly' }
 
 /** Checks the arguments against the tool's schema; returns an error text or null. */
 export function checkArgs (schema: Schema, args: unknown): string | null {
@@ -107,6 +112,57 @@ export function realServerPath (dir: string, rel: string): string | null {
   return r === '..' || r.startsWith('..' + sep) || isAbsolute(r) ? null : r
 }
 
+const MAX_READ = 2 * 1024 * 1024
+
+/**
+ * Reads a text file of a server without a gap between check and read: the file is opened once, the limits are checked
+ * on the path of exactly the opened file (/proc/self/fd – symlinks resolved), then it is read from the same handle.
+ */
+export function readServerFileOnce (dir: string, rel: string, check: (realRel: string | null) => void): { size: number; mtime: string; content: string } {
+  const root = realpathSync(dir)
+  let fd: number
+  try {
+    fd = openSync(join(root, rel), constants.O_RDONLY | constants.O_NONBLOCK) // NONBLOCK: a FIFO does not hang
+  } catch (e: any) {
+    throw new McpToolError(e?.code === 'ENOENT' ? 'File not found' : `Cannot open the file (${e?.code || e?.message})`)
+  }
+  try {
+    const real = relative(root, readlinkSync(`/proc/self/fd/${fd}`))
+    check(!real || real === '..' || real.startsWith('..' + sep) || isAbsolute(real) ? null : real) // null: not a file inside the directory
+    const st = fstatSync(fd)
+    if (!st.isFile()) throw new McpToolError('Not a file')
+    if (st.size > MAX_READ) throw new McpToolError('File too large (max 2 MB)')
+    const buf = Buffer.alloc(st.size)
+    let n = 0
+    while (n < st.size) {
+      const r = readSync(fd, buf, n, st.size - n, n)
+      if (!r) break
+      n += r
+    }
+    const data = buf.subarray(0, n)
+    if (data.includes(0)) throw new McpToolError('Binary file')
+    return { size: n, mtime: st.mtime.toISOString(), content: data.toString('utf8') }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** Player limits (allowed / protected players) for a call about one player. */
+const who = (name: string | null | undefined): Record<string, string> => (name ? { players: name, protectedPlayers: name } : {})
+
+/** The name of a player given by name or UUID (online players only for UUIDs); null when unknown. */
+function playerName (user: string): string | null {
+  if (!/^[0-9a-fA-F-]{36}$/.test(user)) return user
+  return networkPlayers().find(p => p.uuid === user.toLowerCase())?.name || null
+}
+
+/** Player limits for a LuckPerms user: a UUID that cannot be resolved is refused when player limits are set. */
+function lpWho (ctx: ToolCtx, user: string): Record<string, string> {
+  const name = playerName(user)
+  if (!name) ctx.allow(!limitList(ctx.grant, 'players') && !limitList(ctx.grant, 'protectedPlayers'), `player ${user} (player limits need the name, not the UUID)`)
+  return who(name)
+}
+
 const lines = (s: unknown, max = 60_000): string => {
   const t = typeof s === 'string' ? s : JSON.stringify(s)
   return t.length > max ? '[… ' + (t.length - max) + ' characters left out …]\n' + t.slice(-max) : t
@@ -118,6 +174,7 @@ function playerAction (name: string, title: string, perm: string, action: string
     input: obj(withReason ? { server: SERVER, player: PLAYER, reason: REASON } : { server: SERVER, player: PLAYER }, ['server', 'player']),
     run: async (a, ctx) => {
       const s = ctx.server(a.server)
+      ctx.limits({ ...who(a.player), reasonRequired: withReason ? !!String(a.reason || '').trim() : undefined })
       return ctx.api('POST', `/servers/${enc(s.id)}/players/${enc(a.player)}/${action}`, withReason && a.reason ? { reason: a.reason } : {})
     },
     ...extra
@@ -131,7 +188,19 @@ function lifecycle (name: string, perm: string, action: 'start' | 'stop' | 'rest
     run: async (a, ctx) => {
       const s = ctx.server(a.server)
       const base = s.task ? `/cloud/services/${enc(s.id)}` : `/servers/${enc(s.id)}`
-      return ctx.job(await ctx.api('POST', `${base}/${action}`, a.warnSeconds !== undefined ? { warnSeconds: a.warnSeconds } : {}))
+      let warn: number | undefined = a.warnSeconds
+      if (action !== 'start') {
+        // without warnSeconds the server's warning time applies – at least the token's minimum
+        const min = ctx.grant.limits?.minWarnSeconds
+        if (warn === undefined && typeof min === 'number') warn = Math.max(s.stopWarningSeconds ?? getConfig().network.defaultStopWarningSeconds, min)
+        let empty: boolean | undefined
+        if (ctx.grant.limits?.onlyWhenEmpty) {
+          const st = await serverStatus(s)
+          empty = !st.running || (st.players ? st.players.length === 0 : playersOnService(s.id) === 0)
+        }
+        ctx.limits({ minWarnSeconds: warn, onlyWhenEmpty: empty })
+      }
+      return ctx.job(await ctx.api('POST', `${base}/${action}`, warn !== undefined ? { warnSeconds: warn } : {}))
     },
     ...extra
   }
@@ -175,10 +244,50 @@ function lpGroup (add: boolean): McpTool {
     run: async (a, ctx) => {
       const group = String(a.group).toLowerCase()
       ctx.allow(targetAllowed(ctx.grant.targets, group), `LuckPerms group ${group}`)
+      ctx.limits({ ...lpWho(ctx, a.user), contexts: a.server || 'global', ...(add ? { maxDurationSeconds: a.durationSeconds ?? Infinity } : {}) })
       const b: Record<string, unknown> = { op: add ? 'user.group.add' : 'user.group.remove', user: a.user, group }
       if (a.server) b.server = a.server
       if (add && a.durationSeconds) b.duration = a.durationSeconds
       return ctx.api('POST', '/permissions/apply', b)
+    }
+  }
+}
+
+function lpNode (set: boolean): McpTool {
+  const ctxArg = { type: 'string', pattern: '^[\\w.-]{1,48}$', description: set ? 'Only on this server context (a group of services, e.g. "lobby"); empty = everywhere' : 'The server context it was given with (empty = global)' }
+  return {
+    name: set ? 'set_player_permission' : 'unset_player_permission',
+    perm: set ? 'lp.user.node.set' : 'lp.user.node.unset',
+    title: set ? 'Give a player a permission' : 'Remove a permission of a player',
+    description: set
+      ? 'Sets a LuckPerms permission node of a player to true (or false) – optionally only on one server context and/or for a limited time.'
+      : 'Removes a LuckPerms permission node from a player (use the same server context it was set with).',
+    input: obj(set
+      ? { user: LPUSER, node: NODE, value: { type: 'boolean', description: 'Default true' }, server: ctxArg, durationSeconds: { type: 'integer', minimum: 60, maximum: 31_536_000, description: 'Temporary: seconds until it expires' } }
+      : { user: LPUSER, node: NODE, server: ctxArg }, ['user', 'node']),
+    destructive: !set,
+    run: async (a, ctx) => {
+      const value = a.value !== false
+      ctx.limits({ nodes: a.node, ...lpWho(ctx, a.user), contexts: a.server || 'global', ...(set ? { values: String(value), maxDurationSeconds: a.durationSeconds ?? Infinity } : {}) })
+      const b: Record<string, unknown> = { op: set ? 'user.node.set' : 'user.node.unset', user: a.user, node: a.node }
+      if (set) b.value = value
+      if (a.server) b.server = a.server
+      if (set && a.durationSeconds) b.duration = a.durationSeconds
+      return ctx.api('POST', '/permissions/apply', b)
+    }
+  }
+}
+
+function worldSetter (name: string, perm: string, title: string, description: string, arg: Record<string, unknown>, limitKey: string, body: (v: string) => Record<string, unknown>): McpTool {
+  return {
+    name, perm, title, description,
+    input: obj({ server: SERVER, [limitKey === 'times' ? 'time' : 'weather']: arg, dimension: DIM }, ['server', limitKey === 'times' ? 'time' : 'weather']), idempotent: true,
+    run: async (a, ctx) => {
+      const s = ctx.server(a.server)
+      const v = String(limitKey === 'times' ? a.time : a.weather)
+      const dim = a.dimension || 'minecraft:overworld'
+      ctx.limits({ [limitKey]: v, dimensions: dim })
+      return ctx.api('POST', `/servers/${enc(s.id)}/worlds/time-weather`, { dim, ...body(v) })
     }
   }
 }
@@ -188,7 +297,7 @@ function lpGroup (add: boolean): McpTool {
 export const MCP_TOOLS: McpTool[] = [
   {
     name: 'get_my_permissions', perm: '@always', title: 'What this token may do',
-    description: 'Lists the permissions of this MCP token with their limits and, for server permissions, the servers it may use right now. Call this first to know the ids to use.',
+    description: 'Lists the permissions of this MCP token with their targets and limits (allowed gamerules, players, commands …) and, for server permissions, the servers it may use right now. Call this first.',
     input: obj({}), readOnly: true, idempotent: true,
     run: async (_a, ctx) => ({
       token: ctx.token.name,
@@ -198,10 +307,9 @@ export const MCP_TOOLS: McpTool[] = [
         return {
           permission: id, label: def?.label, risk: def?.risk,
           tools: MCP_TOOLS.filter(t => t.perm === id).map(t => t.name),
-          limitedTo: g.targets || 'all',
+          ...(def?.scope ? { limitedTo: g.targets || 'all' } : {}),
           ...(def?.scope === 'servers' ? { servers: serversInScope(g).map(s => s.id) } : {}),
-          ...(g.commands ? { commandPatterns: g.commands } : {}),
-          ...(def?.patterns === 'paths' ? { pathPatterns: g.paths || 'all (secret files excluded)' } : {})
+          ...(g.limits ? { limits: Object.fromEntries(Object.entries(g.limits).map(([k, v]) => [k, { value: v, meaning: def?.limits?.find(l => l.key === k)?.label }])) } : {})
         }
       })
     })
@@ -275,14 +383,24 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'list_log_files', perm: 'server.logs', title: 'Log files of a server',
     description: 'The log files of a server (latest.log and the archive).', input: obj({ server: SERVER }, ['server']), readOnly: true, idempotent: true,
-    run: async (a, ctx) => ctx.api('GET', `/servers/${enc(ctx.server(a.server).id)}/logs`)
+    run: async (a, ctx) => {
+      const files = limitList(ctx.grant, 'files')
+      return ((await ctx.api('GET', `/servers/${enc(ctx.server(a.server).id)}/logs`)) as any[]).filter(f => !files || targetAllowed(files, f.name))
+    }
   },
   {
     name: 'read_server_log', perm: 'server.logs', title: 'Read a server log',
     description: 'The last lines of latest.log (or of an archived log) of a server.',
     input: obj({ server: SERVER, lines: { type: 'integer', minimum: 1, maximum: 2000, description: 'Lines from the end (default 100)' }, file: { type: 'string', pattern: '^[\\w.-]+\\.log(\\.gz)?$', description: 'Log file, default latest.log' } }, ['server']),
     readOnly: true, idempotent: true,
-    run: async (a, ctx) => lines(await ctx.api('GET', `/servers/${enc(ctx.server(a.server).id)}/logs/${enc(a.file || 'latest.log')}`, undefined, { tail: a.lines || 100 }))
+    run: async (a, ctx) => {
+      const s = ctx.server(a.server)
+      const max = ctx.grant.limits?.maxLines
+      const n = a.lines ?? Math.min(100, typeof max === 'number' ? max : 100)
+      const file = a.file || 'latest.log'
+      ctx.limits({ files: file, maxLines: n })
+      return lines(await ctx.api('GET', `/servers/${enc(s.id)}/logs/${enc(file)}`, undefined, { tail: n }))
+    }
   },
   {
     name: 'run_command', perm: 'server.command', title: 'Run a console command',
@@ -291,7 +409,8 @@ export const MCP_TOOLS: McpTool[] = [
     run: async (a, ctx) => {
       const s = ctx.server(a.server)
       const cmd = normalizeCommand(a.command)
-      ctx.allow(!!cmd && commandAllowed(ctx.grant.commands, cmd), `command ${JSON.stringify(String(a.command).slice(0, 100))} (allowed: ${(ctx.grant.commands || []).join(' | ')})`)
+      ctx.allow(!!cmd, `command ${JSON.stringify(String(a.command).slice(0, 100))} (one line)`)
+      ctx.limits({ commands: cmd! })
       const r = await ctx.api('POST', `/servers/${enc(s.id)}/command`, { command: cmd })
       return r?.output ?? '(sent to the console – the output is in the log)'
     }
@@ -303,9 +422,19 @@ export const MCP_TOOLS: McpTool[] = [
     run: async (a, ctx) => {
       const msg = String(a.message).trim()
       if (!msg || /[\0-\x1f\x7f]/.test(msg)) throw new McpToolError('message: one line of text')
+      ctx.limits({ messages: msg, maxLength: msg.length })
       await broadcastNetwork(msg)
       audit(ctx.actor, 'network.broadcast', null, { message: msg })
       return { ok: true }
+    }
+  },
+
+  {
+    name: 'list_plugins', perm: 'plugins.read', title: 'Plugins of a server', description: 'Installed plugins (or mods) of a server: name, version, file, enabled.',
+    input: obj({ server: SERVER }, ['server']), readOnly: true, idempotent: true,
+    run: async (a, ctx) => {
+      const d = await ctx.api('GET', `/servers/${enc(ctx.server(a.server).id)}/plugins`)
+      return (d.plugins || []).map((p: any) => ({ name: p.meta?.name ?? null, version: p.meta?.version ?? null, file: p.file, enabled: p.enabled }))
     }
   },
 
@@ -340,7 +469,11 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: 'set_gamemode', perm: 'player.gamemode', title: 'Set the game mode', description: 'Sets the game mode of an online player on a server.',
     input: obj({ server: SERVER, player: PLAYER, mode: { type: 'string', enum: ['survival', 'creative', 'adventure', 'spectator'] } }, ['server', 'player', 'mode']), idempotent: true,
-    run: async (a, ctx) => ctx.api('POST', `/servers/${enc(ctx.server(a.server).id)}/players/${enc(a.player)}/gamemode`, { mode: a.mode })
+    run: async (a, ctx) => {
+      const s = ctx.server(a.server)
+      ctx.limits({ modes: a.mode, ...who(a.player) })
+      return ctx.api('POST', `/servers/${enc(s.id)}/players/${enc(a.player)}/gamemode`, { mode: a.mode })
+    }
   },
   {
     name: 'send_player', perm: 'player.send', title: 'Send a player to a server',
@@ -350,8 +483,24 @@ export const MCP_TOOLS: McpTool[] = [
       ctx.allow(targetAllowed(ctx.grant.targets, a.target), `destination ${a.target}`)
       const p = networkPlayers().find(x => x.uuid === String(a.player).toLowerCase() || x.name.toLowerCase() === String(a.player).toLowerCase())
       if (!p) throw new McpToolError(`${a.player} is not online`)
+      ctx.limits(who(p.name))
       const r = await ctx.api('POST', `/players/${enc(p.uuid)}/send`, { target: a.target })
       return { player: p.name, target: a.target, sent: !!r?.ok }
+    }
+  },
+  {
+    name: 'message_player', perm: 'player.message', title: 'Private message to a player',
+    description: 'Sends a chat message only to one online player – on the server they are on (or the server you name).',
+    input: obj({ player: PLAYER, message: { type: 'string', maxLength: 300, description: 'Plain text' }, server: { ...SERVER, description: 'Server the player is on (default: found through the proxy)' } }, ['player', 'message']),
+    run: async (a, ctx) => {
+      const msg = String(a.message).trim()
+      if (!msg || /[\0-\x1f\x7f]/.test(msg)) throw new McpToolError('message: one line of text')
+      const id = a.server || networkPlayers().find(p => p.name.toLowerCase() === String(a.player).toLowerCase())?.service
+      if (!id) throw new McpToolError(`${a.player} is not online (or name the server)`)
+      const s = ctx.server(id)
+      ctx.limits({ ...who(a.player), maxLength: msg.length })
+      const r = await ctx.api('POST', `/servers/${enc(s.id)}/command`, { command: `tellraw ${a.player} ${JSON.stringify({ text: msg, color: 'yellow' })}` })
+      return { player: a.player, server: s.id, output: r?.output ?? null }
     }
   },
 
@@ -372,6 +521,7 @@ export const MCP_TOOLS: McpTool[] = [
     run: async (a, ctx) => {
       ctx.allow(targetAllowed(ctx.grant.targets, a.task), `task ${a.task}`)
       if (a.minServices === undefined && a.maxServices === undefined) throw new McpToolError('minServices and/or maxServices')
+      ctx.limits({ minServices: a.minServices, maxServices: a.maxServices })
       const t = await ctx.api('PUT', `/cloud/tasks/${enc(a.task)}`, { ...(a.minServices !== undefined ? { minServices: a.minServices } : {}), ...(a.maxServices !== undefined ? { maxServices: a.maxServices } : {}) })
       return { task: t.name, minServices: t.minServices, maxServices: t.maxServices }
     }
@@ -391,16 +541,30 @@ export const MCP_TOOLS: McpTool[] = [
     run: async (a, ctx) => ctx.api('GET', `/servers/${enc(ctx.server(a.server).id)}/worlds/gamerules`, undefined, { dim: a.dimension || 'minecraft:overworld' })
   },
   {
-    name: 'set_gamerule', perm: 'world.gamerule', title: 'Set a gamerule', description: 'Sets a gamerule in a dimension of a running server.',
-    input: obj({ server: SERVER, rule: { type: 'string', pattern: '^[\\w:.-]{1,64}$' }, value: { type: 'string', maxLength: 32, description: 'true/false or a number' }, dimension: DIM }, ['server', 'rule', 'value']), idempotent: true,
-    run: async (a, ctx) => ctx.api('PUT', `/servers/${enc(ctx.server(a.server).id)}/worlds/gamerule`, { dim: a.dimension || 'minecraft:overworld', rule: a.rule, value: a.value })
+    name: 'get_world_border', perm: 'world.read', title: 'World border', description: 'The world border (diameter) of a dimension of a running server.',
+    input: obj({ server: SERVER, dimension: DIM }, ['server']), readOnly: true, idempotent: true,
+    run: async (a, ctx) => ctx.api('GET', `/servers/${enc(ctx.server(a.server).id)}/worlds/border`, undefined, { dim: a.dimension || 'minecraft:overworld' })
   },
   {
-    name: 'set_time_weather', perm: 'world.time_weather', title: 'Time and weather', description: 'Sets the time (day, noon, night, midnight or ticks) and/or the weather (clear, rain, thunder) in a dimension.',
-    input: obj({ server: SERVER, time: { type: 'string', pattern: '^(day|noon|night|midnight|\\d{1,6})$' }, weather: { type: 'string', enum: ['clear', 'rain', 'thunder'] }, dimension: DIM }, ['server']), idempotent: true,
+    name: 'set_gamerule', perm: 'world.gamerule', title: 'Set a gamerule', description: 'Sets a gamerule in a dimension of a running server (get_my_permissions lists the gamerules this token may change).',
+    input: obj({ server: SERVER, rule: { type: 'string', pattern: '^[\\w:.-]{1,64}$' }, value: { type: 'string', pattern: '^[\\w.-]{1,20}$', description: 'true/false or a number' }, dimension: DIM }, ['server', 'rule', 'value']), idempotent: true,
     run: async (a, ctx) => {
-      if (!a.time && !a.weather) throw new McpToolError('time and/or weather')
-      return ctx.api('POST', `/servers/${enc(ctx.server(a.server).id)}/worlds/time-weather`, { dim: a.dimension || 'minecraft:overworld', time: a.time, weather: a.weather })
+      const s = ctx.server(a.server)
+      const dim = a.dimension || 'minecraft:overworld'
+      ctx.limits({ changes: `${a.rule}=${a.value}`, dimensions: dim })
+      return ctx.api('PUT', `/servers/${enc(s.id)}/worlds/gamerule`, { dim, rule: a.rule, value: a.value })
+    }
+  },
+  worldSetter('set_time', 'world.time', 'Set the time', 'Sets the time of a dimension: day, noon, night, midnight or ticks (0–999999).', { type: 'string', pattern: '^(day|noon|night|midnight|\\d{1,6})$' }, 'times', v => ({ time: v })),
+  worldSetter('set_weather', 'world.weather', 'Set the weather', 'Sets the weather of a dimension: clear, rain or thunder.', { type: 'string', enum: ['clear', 'rain', 'thunder'] }, 'weathers', v => ({ weather: v })),
+  {
+    name: 'set_world_border', perm: 'world.border', title: 'Set the world border', description: 'Sets the diameter (and optionally the centre) of the world border of a dimension.',
+    input: obj({ server: SERVER, size: { type: 'integer', minimum: 1, maximum: 59_999_968, description: 'Diameter in blocks' }, centerX: { type: 'number' }, centerZ: { type: 'number' }, dimension: DIM }, ['server', 'size']), idempotent: true,
+    run: async (a, ctx) => {
+      const s = ctx.server(a.server)
+      const dim = a.dimension || 'minecraft:overworld'
+      ctx.limits({ maxSize: a.size, minSize: a.size, dimensions: dim })
+      return ctx.api('PUT', `/servers/${enc(s.id)}/worlds/border`, { dim, size: a.size, ...(a.centerX !== undefined && a.centerZ !== undefined ? { centerX: a.centerX, centerZ: a.centerZ } : {}) })
     }
   },
 
@@ -442,6 +606,7 @@ export const MCP_TOOLS: McpTool[] = [
     idempotent: true,
     run: async (a, ctx) => {
       ctx.allow(targetAllowed(ctx.grant.targets, a.module), `module ${a.module}`)
+      ctx.limits({ keys: Object.keys(a.values), scopes: a.scope || 'network' })
       return ctx.api('PUT', `/modules/${enc(a.module)}/settings`, { scope: a.scope || 'network', scopeId: a.scopeId || '', values: a.values })
     }
   },
@@ -488,6 +653,8 @@ export const MCP_TOOLS: McpTool[] = [
   },
   lpGroup(true),
   lpGroup(false),
+  lpNode(true),
+  lpNode(false),
 
   // ---- files
   {
@@ -495,13 +662,16 @@ export const MCP_TOOLS: McpTool[] = [
     input: obj({ server: SERVER, path: { type: 'string', maxLength: 500, description: 'Folder relative to the server directory, default the top folder' } }, ['server']), readOnly: true, idempotent: true,
     run: async (a, ctx) => {
       const s = ctx.server(a.server)
+      const paths = limitList(ctx.grant, 'paths')
       const rel = normalizePath(String(a.path || ''))
       const real = rel !== null ? realServerPath(s.dir, rel) : null
-      ctx.allow(rel !== null && real !== null && folderVisible(ctx.grant.paths, rel) && folderVisible(ctx.grant.paths, real), `folder ${JSON.stringify(rel ?? String(a.path))}`)
-      const d = await ctx.api('GET', `/servers/${enc(s.id)}/files`, undefined, { path: rel })
+      ctx.allow(rel !== null && real !== null && folderVisible(paths, rel) && folderVisible(paths, real), `folder ${JSON.stringify(rel ?? String(a.path))}`)
+      // the folder as resolved (and checked) above is listed – not the given path again
+      const d = await ctx.api('GET', `/servers/${enc(s.id)}/files`, undefined, { path: real })
       return {
         path: rel,
-        entries: (d.entries || []).filter((e: any) => !isSecretPath(e.path) && (e.type === 'dir' ? folderVisible(ctx.grant.paths, e.path) : pathAllowed(ctx.grant.paths, e.path)))
+        entries: (d.entries || []).map((e: any) => ({ ...e, path: rel ? `${rel}/${e.name}` : e.name, realPath: e.path }))
+          .filter((e: any) => !isSecretPath(e.path) && !isSecretPath(e.realPath) && (e.type === 'dir' ? folderVisible(paths, e.path) && folderVisible(paths, e.realPath) : pathAllowed(paths, e.path) && pathAllowed(paths, e.realPath)))
           .map((e: any) => ({ path: e.path, type: e.type, size: e.size, modified: e.mtime, readable: e.type === 'file' ? e.editable : undefined }))
       }
     }
@@ -512,18 +682,20 @@ export const MCP_TOOLS: McpTool[] = [
     input: obj({ server: SERVER, path: { type: 'string', maxLength: 500, description: 'File relative to the server directory, e.g. "server.properties"' } }, ['server', 'path']), readOnly: true, idempotent: true,
     run: async (a, ctx) => {
       const s = ctx.server(a.server)
+      const paths = limitList(ctx.grant, 'paths')
       const rel = normalizePath(String(a.path))
-      const real = rel ? realServerPath(s.dir, rel) : null
-      ctx.allow(!!rel && !!real && pathAllowed(ctx.grant.paths, rel) && pathAllowed(ctx.grant.paths, real) && !isSecretPath(rel) && !isSecretPath(real), `file ${JSON.stringify(rel || String(a.path))}`)
-      const f = await ctx.api('GET', `/servers/${enc(s.id)}/file`, undefined, { path: rel })
-      const content = maskCredentials(String(f.content ?? ''))
-      return { path: f.path, size: f.size, modified: f.mtime, content: content.length > 200_000 ? content.slice(0, 200_000) + '\n[… truncated …]' : content }
+      const what = `file ${JSON.stringify(rel || String(a.path))}`
+      ctx.allow(!!rel && pathAllowed(paths, rel) && !isSecretPath(rel), what)
+      // opened once; the path of the opened file (symlinks resolved) must be allowed too – no gap between check and read
+      const f = readServerFileOnce(s.dir, rel!, real => ctx.allow(real !== null && pathAllowed(paths, real) && !isSecretPath(real), what))
+      const content = maskCredentials(f.content)
+      return { path: rel, size: f.size, modified: f.mtime, content: content.length > 200_000 ? content.slice(0, 200_000) + '\n[… truncated …]' : content }
     }
   }
 ]
 
 /** Permissions whose tools start background jobs (get_job is offered with them). */
-const JOB_PERMS = new Set(['server.start', 'server.stop', 'server.restart', 'cloud.launch', 'automation.run'])
+export const JOB_PERMS = new Set(['server.start', 'server.stop', 'server.restart', 'cloud.launch', 'automation.run'])
 
 export function toolAvailable (t: McpTool, token: McpToken): boolean {
   if (t.perm === '@always') return true

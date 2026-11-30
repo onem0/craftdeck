@@ -54,8 +54,14 @@ async function callTool (event: H3Event, token: McpToken, params: Record<string,
   const invalid = checkArgs(tool.input, args)
   if (invalid) return text(`Invalid arguments: ${invalid}`, true)
   const grant = token.permissions[tool.perm] || {}
+  const def = mcpPermission(tool.perm)
   const ctx: ToolCtx = {
-    token, grant, actor,
+    token, grant, def, actor,
+    limits: (call) => {
+      if (!def) return
+      const why = limitsViolation(def, grant, call)
+      if (why) ctx.allow(false, why)
+    },
     allow: (allowed, what) => {
       if (allowed) return
       audit(actor, 'mcp.denied', name, { tool: name, args }, false, `not allowed for this token: ${what}`)

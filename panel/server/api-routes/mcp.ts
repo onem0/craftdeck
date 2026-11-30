@@ -5,7 +5,7 @@ function tokenView (t: McpToken) {
 }
 
 export function registerMcpRoutes (): void {
-  route('GET', '/mcp', 'MCP server: on/off, endpoint URLs, the permission catalogue (with tools), tokens (without secrets), known targets', () => {
+  route('GET', '/mcp', 'MCP server: on/off, endpoint URLs, the permission catalogue (with tools and limits), tokens (without secrets), known targets', () => {
     const c = getConfig()
     const hosts = [...resolveBind(c.panel.bind), ...c.panel.allowedHosts]
     return {
@@ -34,7 +34,7 @@ export function registerMcpRoutes (): void {
     return { enabled: b.enabled }
   })
 
-  route('POST', '/mcp/tokens', 'Create an MCP token (body: name, permissions {id: {targets?, commands?, paths?}}, expires?, enabled?) – the token is returned once', async (event) => {
+  route('POST', '/mcp/tokens', 'Create an MCP token (body: name, permissions {id: {targets?, limits?}}, expires?, enabled?) – the token is returned once', async (event) => {
     const b = await body(event)
     const r = createMcpToken(b)
     audit(actorOf(event), 'mcp.token.create', r.token.name, { id: r.token.id, permissions: r.token.permissions, expires: r.token.expires })

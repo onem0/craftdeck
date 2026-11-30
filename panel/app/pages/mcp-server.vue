@@ -37,11 +37,11 @@
                 <UBadge v-else size="sm" :color="tk.enabled ? 'success' : 'neutral'" variant="subtle" :label="tk.enabled ? t('common.enabled') : t('common.disabled')" />
               </div>
               <div class="flex flex-wrap gap-1">
-                <UBadge v-for="p in Object.keys(tk.permissions)" :key="p" size="sm" :color="riskColor(permById[p]?.risk)" variant="outline" :label="permLabel(p, tk.permissions[p])" />
+                <UBadge v-for="p in Object.keys(tk.permissions)" :key="p" size="sm" :color="riskColor(permById[p]?.risk)" variant="outline" :label="permLabel(p, tk.permissions[p])" :title="permTitle(p, tk.permissions[p])" />
                 <span v-if="!Object.keys(tk.permissions).length" class="text-xs text-muted">{{ t('mcp.noPermissions') }}</span>
               </div>
               <div class="text-xs text-muted">
-                {{ tk.tools.length }} {{ t('mcp.tools') }} · {{ t('mcp.lastUsed') }}: {{ fmtDate(tk.lastUsed) }}<template v-if="tk.lastIp"> {{ t('mcp.from') }} {{ tk.lastIp }}</template>
+                {{ tk.tools.length }} {{ t('mcp.tools') }} · {{ t('mcp.lastUsed') }}: {{ fmtDate(tk.lastUsed) + (tk.lastIp ? ` ${t('mcp.from')} ${tk.lastIp}` : '') }}
                 · {{ t('mcp.expires') }}: {{ tk.expires ? fmtDate(tk.expires) : t('mcp.never') }}
               </div>
             </div>
@@ -89,19 +89,39 @@
                       <div class="text-xs text-dimmed font-mono">{{ p.tools.map((x: any) => x.name).join(', ') }}</div>
                     </div>
                   </div>
-                  <div v-if="form.perms[p.id].on && (p.scope || p.patterns)" class="ml-7 space-y-2">
+                  <div v-if="form.perms[p.id].on && (p.scope || p.limits?.length)" class="ml-7 space-y-2">
                     <UFormField v-if="p.scope" :label="t('mcp.limitTo')" :hint="t('mcp.limitHint')" :description="t(`mcp.scopes.${p.scope}`)">
                       <UInput v-model="form.perms[p.id].targets" class="w-full font-mono" :placeholder="t('mcp.all')" />
                       <div v-if="suggestions(p.scope).length" class="mt-1 flex flex-wrap gap-1">
                         <UButton v-for="s in suggestions(p.scope)" :key="s.value" size="xs" color="neutral" variant="ghost" icon="i-lucide-plus" class="font-mono" :label="s.label" @click="addTarget(p.id, s.value)" />
                       </div>
                     </UFormField>
-                    <UFormField v-if="p.patterns === 'commands'" :label="t('mcp.commands')" :description="t('mcp.commandsHint')" required>
-                      <UTextarea v-model="form.perms[p.id].commands" :rows="3" class="w-full font-mono" placeholder="say *&#10;list&#10;whitelist add *" />
-                    </UFormField>
-                    <UFormField v-if="p.patterns === 'paths'" :label="t('mcp.paths')" :description="t('mcp.pathsHint')">
-                      <UTextarea v-model="form.perms[p.id].paths" :rows="3" class="w-full font-mono" placeholder="server.properties&#10;plugins/LuckPerms" />
-                    </UFormField>
+                    <div v-if="p.limits?.length" class="grid gap-3 md:grid-cols-2">
+                      <template v-for="l in p.limits" :key="l.key">
+                        <UFormField v-if="l.type === 'flag'" class="md:col-span-2">
+                          <UCheckbox v-model="form.perms[p.id].limits[l.key]" :label="l.label" :description="l.hint" />
+                        </UFormField>
+                        <UFormField v-else :label="l.label" :description="l.hint" :required="l.required" :class="l.type === 'list' && !l.strict ? 'md:col-span-2' : ''">
+                          <!-- fixed choices -->
+                          <div v-if="l.type === 'list' && l.strict" class="flex flex-wrap gap-1">
+                            <UButton v-for="o in l.options" :key="o" size="xs" :color="form.perms[p.id].limits[l.key].includes(o) ? 'primary' : 'neutral'" :variant="form.perms[p.id].limits[l.key].includes(o) ? 'solid' : 'soft'" :icon="form.perms[p.id].limits[l.key].includes(o) ? 'i-lucide-check' : undefined" :label="o" class="font-mono" @click="toggleOption(p.id, l.key, o)" />
+                          </div>
+                          <!-- patterns -->
+                          <template v-else-if="l.type === 'list'">
+                            <UTextarea v-model="form.perms[p.id].limits[l.key]" :rows="2" autoresize class="w-full font-mono" :placeholder="(l.placeholder || '').replaceAll('; ', '\n')" />
+                            <div v-if="l.options?.length" class="mt-1 flex flex-wrap gap-1">
+                              <UButton v-for="o in l.options" :key="o" size="xs" color="neutral" variant="ghost" icon="i-lucide-plus" class="font-mono" :label="o" @click="addLine(p.id, l.key, o)" />
+                            </div>
+                          </template>
+                          <UInput v-else-if="l.type === 'number'" v-model="form.perms[p.id].limits[l.key]" type="number" :min="l.min" :max="l.max" class="w-48" :placeholder="t('mcp.noLimit')" />
+                          <div v-else-if="l.type === 'range'" class="flex items-center gap-2">
+                            <UInput v-model="form.perms[p.id].limits[l.key].min" type="number" :min="l.min" :max="l.max" class="w-24" placeholder="min" />
+                            <span class="text-muted">–</span>
+                            <UInput v-model="form.perms[p.id].limits[l.key].max" type="number" :min="l.min" :max="l.max" class="w-24" placeholder="max" />
+                          </div>
+                        </UFormField>
+                      </template>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -163,7 +183,17 @@ const permsOf = (group: string) => (data.value?.catalog.permissions || []).filte
 const riskColor = (r: string) => (r === 'high' ? 'error' : r === 'change' ? 'warning' : 'info')
 function permLabel (id: string, g: any) {
   const lim = g.targets?.length ? ` (${g.targets.join(', ')})` : ''
-  return id + lim
+  const n = Object.keys(g.limits || {}).length
+  return id + lim + (n ? ` · ${t('mcp.limitCount', { n })}` : '')
+}
+/** Tooltip of a granted permission: its limits in words. */
+function permTitle (id: string, g: any) {
+  const def = permById.value[id]
+  return Object.entries(g.limits || {}).map(([k, v]: [string, any]) => {
+    const l = def?.limits?.find((x: any) => x.key === k)
+    const val = Array.isArray(v) ? v.join(', ') : typeof v === 'object' ? `${v.min ?? ''}..${v.max ?? ''}` : String(v)
+    return `${l?.label || k}: ${val}`
+  }).join('\n')
 }
 
 // ---- server on/off
@@ -191,13 +221,34 @@ async function copy (text: string) {
 }
 
 // ---- editor
-interface PermForm { on: boolean; targets: string; commands: string; paths: string }
+interface PermForm { on: boolean; targets: string; limits: Record<string, any> }
 const open = ref(false)
 const busy = ref(false)
 const form = reactive<{ id: string | null; name: string; enabled: boolean; expires: string; perms: Record<string, PermForm> }>({ id: null, name: '', enabled: true, expires: '', perms: {} })
 
+/** Form value of a limit: list -> text (one pattern per line) or chosen options, number -> text, flag, range -> {min, max}. */
+function limitForm (l: any, v?: any): any {
+  switch (l.type) {
+    case 'list': return l.strict ? [...(v || [])] : (v || []).join('\n')
+    case 'number': return v === undefined ? '' : String(v)
+    case 'flag': return !!v
+    case 'range': return { min: v?.min === undefined ? '' : String(v.min), max: v?.max === undefined ? '' : String(v.max) }
+  }
+}
 function emptyPerms (): Record<string, PermForm> {
-  return Object.fromEntries((data.value?.catalog.permissions || []).map((p: any) => [p.id, { on: false, targets: '', commands: '', paths: '' }]))
+  return Object.fromEntries((data.value?.catalog.permissions || []).map((p: any) => [p.id, { on: false, targets: '', limits: Object.fromEntries((p.limits || []).map((l: any) => [l.key, limitForm(l)])) }]))
+}
+function toggleOption (id: string, key: string, o: string) {
+  const list: string[] = form.perms[id]!.limits[key]
+  const i = list.indexOf(o)
+  if (i >= 0) list.splice(i, 1)
+  else list.push(o)
+}
+function addLine (id: string, key: string, v: string) {
+  const f = form.perms[id]!.limits
+  const list = String(f[key] || '').split(/[\n;]/).map(x => x.trim()).filter(Boolean)
+  if (!list.includes(v)) list.push(v)
+  f[key] = list.join('\n')
 }
 function toLocalInput (iso: string | null) {
   if (!iso) return ''
@@ -209,7 +260,8 @@ function edit (tk: any) {
   const perms = emptyPerms()
   for (const [id, g] of Object.entries<any>(tk?.permissions || {})) {
     if (!perms[id]) continue
-    perms[id] = { on: true, targets: (g.targets || []).join(', '), commands: (g.commands || []).join('\n'), paths: (g.paths || []).join('\n') }
+    const def = permById.value[id]
+    perms[id] = { on: true, targets: (g.targets || []).join(', '), limits: Object.fromEntries((def?.limits || []).map((l: any) => [l.key, limitForm(l, g.limits?.[l.key])])) }
   }
   Object.assign(form, { id: tk?.id || null, name: tk?.name || '', enabled: tk ? tk.enabled : true, expires: toLocalInput(tk?.expires || null), perms })
   open.value = true
@@ -273,8 +325,24 @@ function payload () {
     const f = form.perms[id]!
     const g: any = {}
     if (def.scope && f.targets.trim()) g.targets = f.targets.split(',').map(x => x.trim()).filter(Boolean)
-    if (def.patterns === 'commands') g.commands = lines(f.commands)
-    if (def.patterns === 'paths' && f.paths.trim()) g.paths = lines(f.paths)
+    const limits: Record<string, any> = {}
+    for (const l of def.limits || []) {
+      const v = f.limits[l.key]
+      if (l.type === 'list') {
+        const list = l.strict ? v : lines(String(v || '').replaceAll(';', '\n'))
+        if (list.length) limits[l.key] = list
+      } else if (l.type === 'number') {
+        if (String(v).trim() !== '') limits[l.key] = Number(v)
+      } else if (l.type === 'flag') {
+        if (v) limits[l.key] = true
+      } else if (l.type === 'range') {
+        const r: any = {}
+        if (String(v.min).trim() !== '') r.min = Number(v.min)
+        if (String(v.max).trim() !== '') r.max = Number(v.max)
+        if (Object.keys(r).length) limits[l.key] = r
+      }
+    }
+    if (Object.keys(limits).length) g.limits = limits
     permissions[id] = g
   }
   return { name: form.name.trim(), enabled: form.enabled, expires: form.expires ? new Date(form.expires).toISOString() : null, permissions }

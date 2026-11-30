@@ -1,5 +1,8 @@
 // MCP tokens (docs/mcp.md): each one has a name, its own permissions and optionally an expiry. Only the sha256 hash
 // of a token is stored; the token itself is shown once when it is created or regenerated.
+// Permissions are stored in the column "grants" ({format: 2, updated, permissions}, mcp-policy.ts); the column
+// "permissions" holds '{}' so that an older craftdeck (0.6) reads tokens without permissions (fail closed). If 0.6
+// changed a row after a downgrade, its "updated" no longer matches the one in "grants" – then what 0.6 stored counts.
 import { createHash, randomBytes } from 'node:crypto'
 
 export interface McpToken {
@@ -15,7 +18,7 @@ export interface McpToken {
   lastIp: string | null
 }
 
-interface Row { id: string; name: string; hash: string; prefix: string; enabled: number; permissions: string; expires: string | null; created: string; updated: string; last_used: string | null; last_ip: string | null }
+interface Row { id: string; name: string; hash: string; prefix: string; enabled: number; permissions: string; grants: string | null; expires: string | null; created: string; updated: string; last_used: string | null; last_ip: string | null }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9 _.@-]{0,39}$/
 
@@ -27,9 +30,24 @@ function newSecret (): string {
   return 'cdm_' + randomBytes(32).toString('base64url')
 }
 
+/** The value of the column "grants": the permissions together with the row's "updated". */
+export function grantsColumn (permissions: McpPermissions, updated: string): string {
+  return JSON.stringify({ format: MCP_GRANTS_FORMAT, updated, permissions })
+}
+
+/** Permissions of a stored row (see the top of this file). What cannot be read grants nothing. */
+export function storedPermissions (r: { permissions: string; grants: string | null; updated: string }): McpPermissions {
+  try {
+    const g = r.grants !== null ? JSON.parse(r.grants) : null
+    if (g && g.format === MCP_GRANTS_FORMAT && g.updated === r.updated) return normalizePermissions(g.permissions, { lenient: true })
+    return mcpGrantsFromV1(JSON.parse(r.permissions))
+  } catch {
+    return {}
+  }
+}
+
 function rowToToken (r: Row): McpToken {
-  let permissions: McpPermissions = {}
-  try { permissions = JSON.parse(r.permissions) } catch {}
+  const permissions = storedPermissions(r)
   return { id: r.id, name: r.name, prefix: r.prefix, enabled: !!r.enabled, permissions, expires: r.expires, created: r.created, updated: r.updated, lastUsed: r.last_used, lastIp: r.last_ip }
 }
 
@@ -71,8 +89,8 @@ export function createMcpToken (input: McpTokenInput): { token: McpToken; secret
   const secret = newSecret()
   const id = 'mt_' + randomBytes(6).toString('hex')
   const now = new Date().toISOString()
-  useDb().prepare('INSERT INTO mcp_tokens(id, name, hash, prefix, enabled, permissions, expires, created, updated) VALUES(?,?,?,?,?,?,?,?,?)')
-    .run(id, name, hashOf(secret), secret.slice(0, 12), input.enabled === false ? 0 : 1, JSON.stringify(permissions), expires, now, now)
+  useDb().prepare('INSERT INTO mcp_tokens(id, name, hash, prefix, enabled, permissions, grants, expires, created, updated) VALUES(?,?,?,?,?,?,?,?,?,?)')
+    .run(id, name, hashOf(secret), secret.slice(0, 12), input.enabled === false ? 0 : 1, '{}', grantsColumn(permissions, now), expires, now, now)
   return { token: getMcpToken(id), secret }
 }
 
@@ -82,16 +100,18 @@ export function updateMcpToken (id: string, input: McpTokenInput): McpToken {
   const permissions = input.permissions !== undefined ? normalizePermissions(input.permissions) : cur.permissions
   const expires = input.expires !== undefined ? checkExpires(input.expires) : cur.expires
   const enabled = input.enabled !== undefined ? !!input.enabled : cur.enabled
-  useDb().prepare('UPDATE mcp_tokens SET name=?, permissions=?, expires=?, enabled=?, updated=? WHERE id=?')
-    .run(name, JSON.stringify(permissions), expires, enabled ? 1 : 0, new Date().toISOString(), id)
+  const now = new Date().toISOString()
+  useDb().prepare("UPDATE mcp_tokens SET name=?, permissions='{}', grants=?, expires=?, enabled=?, updated=? WHERE id=?")
+    .run(name, grantsColumn(permissions, now), expires, enabled ? 1 : 0, now, id)
   return getMcpToken(id)
 }
 
 /** A new secret for the same token (same permissions); the old one stops working at once. */
 export function regenerateMcpToken (id: string): { token: McpToken; secret: string } {
-  getMcpToken(id)
+  const cur = getMcpToken(id)
   const secret = newSecret()
-  useDb().prepare('UPDATE mcp_tokens SET hash=?, prefix=?, updated=? WHERE id=?').run(hashOf(secret), secret.slice(0, 12), new Date().toISOString(), id)
+  const now = new Date().toISOString()
+  useDb().prepare("UPDATE mcp_tokens SET hash=?, prefix=?, permissions='{}', grants=?, updated=? WHERE id=?").run(hashOf(secret), secret.slice(0, 12), grantsColumn(cur.permissions, now), now, id)
   return { token: getMcpToken(id), secret }
 }
 
