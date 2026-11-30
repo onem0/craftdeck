@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.1] – 2026-11-30
 
 ### Added
 - **More server software:** tasks and the new-server wizard run **Paper, Purpur, Folia, Fabric or vanilla** (plus
@@ -23,7 +23,8 @@ All notable changes to this project are documented here. The format follows [Kee
   - `GET /api/v1/software`, `GET /api/v1/software/:type/versions`, `craftdeck software [<type>]`,
     `craftdeck server create --type …`; version suggestions per software in the task editor and the wizard.
 - SDK: `ServiceInfo.type` names the software, `ServiceInfo.proxied()` says whether a service is reachable through the
-  proxy. The Velocity bridge registers every dynamic service that is (before: only Paper).
+  proxy. The Velocity bridge registers every dynamic service that is (before: only Paper) – update the bridge of the
+  proxy after the update (Updates page) so that dynamic Purpur, Folia and Fabric services are registered.
 - **YAML editor** in the panel's file editor (servers, templates, plugin configs): `.yml`/`.yaml` files open as a
   tree of keys with a fitting input per value – switches for booleans, number fields, text fields, collapsible
   sections and lists, the file's comments as help, search, add/remove keys and list items, undo. A switch next to
