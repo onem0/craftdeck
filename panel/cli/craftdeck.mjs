@@ -112,7 +112,7 @@ const HELP = `craftdeck – manage the Minecraft network (panel CLI, talks to ${
   status                                   all servers, host, network summary
   server list | info <id>
   server start|stop|restart <id> [--warn S] stop/restart warn players and wait S seconds (default from settings)
-  server cmd <id> "<command>"              Paper: RCON with output, Velocity: console
+  server cmd <id> "<command>"              Minecraft servers: RCON with output, Velocity: console
   server console <id> "<command>"          type into the console (output goes to the log)
   server logs <id> [--tail N] [--file F]   latest.log (or an archived log)
   server props <id> [key]                  server.properties
@@ -120,10 +120,12 @@ const HELP = `craftdeck – manage the Minecraft network (panel CLI, talks to ${
   server jvm <id> [--xms 512M] [--xmx 2G] [--flags "-XX:+UseG1GC ..."]
   server priority <id> [--cpus 0,1] [--weight 400] [--memlow 10G]
   server autostart <id> on|off
-  server update-check <id> | update <id>   Paper/Velocity build (Fill API, sha256, old jar kept)
-  server create --id ID --name N --version 26.3 --memory 2G [--port P] [--no-velocity] [--try] [--autostart] --eula
+  server update-check <id> | update <id>   build of Paper/Purpur/Folia/Velocity (hash verified, old jar kept)
+  server create --id ID --name N [--type paper|purpur|folia|fabric|vanilla] --version 26.3 --memory 2G|512M
+                [--port P] [--no-velocity] [--try] [--autostart] --eula      (vanilla is never behind the proxy)
+  software [<type>]                        server software craftdeck runs, or the versions of one
   server remove <id> --confirm <id>        stops, unregisters, archives the directory
-  server register --id ID --type paper|velocity --dir PATH [--name N] [--role proxy|lobby|main|server] [--tmux S] [--port P] [--velocity-name N]
+  server register --id ID --type paper|purpur|folia|fabric|vanilla|velocity --dir PATH [--name N] [--role proxy|lobby|main|server] [--tmux S] [--port P] [--velocity-name N]
   server unregister <id>                   only removes it from the panel (nothing on disk changes)
   priority apply                           apply all CPU/RAM priorities (servers and extra tmux sessions)
   file list <id> [path] | file get <id> <path> | file put <id> <path> <localfile>
@@ -204,6 +206,10 @@ async function main () {
   const [g, c, ...r] = args
   switch (g) {
     case undefined: case 'help': case '-h': console.log(HELP); return
+    case 'software': {
+      if (c) return out(await get(`/software/${encodeURIComponent(c)}/versions`), v => console.log(v.versions.join('\n')))
+      return out(await get('/software'), l => table(l.map(x => ({ type: x.id, name: x.label, kind: x.kind, proxy: x.kind === 'proxy' ? '-' : x.proxied ? 'behind proxy' : 'own server', bridge: x.bridge ? 'yes' : 'no', luckperms: x.luckperms ? 'yes' : 'no', addons: x.addons?.dir || '-', source: x.source })), ['type', 'name', 'kind', 'proxy', 'bridge', 'luckperms', 'addons', 'source']))
+    }
     case 'status': {
       const o = await get('/overview')
       return out(o, (o) => {
@@ -305,13 +311,13 @@ async function server (c, r) {
     case 'update-check': return out(await get(`/servers/${need(id, 'server id')}/update`))
     case 'update': return job(await post(`/servers/${need(id, 'server id')}/update`, flags.build ? { build: Number(flags.build) } : {}))
     case 'create': return job(await post('/servers', {
-      id: need(flags.id, '--id'), name: need(flags.name, '--name'), mcVersion: need(flags.version, '--version'), memory: flags.memory || '2G',
+      id: need(flags.id, '--id'), name: need(flags.name, '--name'), type: flags.type && !String(flags.type).includes(':') ? flags.type : undefined, mcVersion: need(flags.version, '--version'), memory: flags.memory || '2G',
       port: flags.port ? Number(flags.port) : undefined, motd: flags.motd, maxPlayers: flags['max-players'] ? Number(flags['max-players']) : undefined,
-      gamemode: flags.gamemode, difficulty: flags.difficulty, seed: flags.seed, levelType: flags.type, viewDistance: flags['view-distance'] ? Number(flags['view-distance']) : undefined,
+      gamemode: flags.gamemode, difficulty: flags.difficulty, seed: flags.seed, levelType: flags['level-type'] || (String(flags.type || '').includes(':') ? flags.type : undefined), viewDistance: flags['view-distance'] ? Number(flags['view-distance']) : undefined,
       registerVelocity: !flags['no-velocity'], addToTry: !!flags.try, autostart: !!flags.autostart, eula: !!flags.eula
     }))
     case 'remove': return job(await del(`/servers/${need(id, 'server id')}`, { confirm: flags.confirm }))
-    case 'register': return out(await post('/servers/register', { id: need(flags.id, '--id'), name: flags.name, type: need(flags.type, '--type paper|velocity'), role: flags.role, dir: need(flags.dir, '--dir'), tmux: flags.tmux, port: flags.port ? Number(flags.port) : undefined, velocityName: flags['velocity-name'] }))
+    case 'register': return out(await post('/servers/register', { id: need(flags.id, '--id'), name: flags.name, type: need(flags.type, '--type paper|purpur|folia|fabric|vanilla|velocity'), role: flags.role, dir: need(flags.dir, '--dir'), tmux: flags.tmux, port: flags.port ? Number(flags.port) : undefined, velocityName: flags['velocity-name'] }))
     case 'unregister': return out(await del(`/servers/${need(id, 'server id')}/registry`))
   }
   die('unknown server command – craftdeck help')

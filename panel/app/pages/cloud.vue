@@ -56,7 +56,7 @@
           <UCard v-for="tk in data.tasks" :key="tk.name">
             <template #header>
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="font-semibold">{{ tk.name }} <span class="text-sm font-normal text-muted">{{ tk.type }} {{ tk.version }} · {{ tk.static ? t('cloud.static') : t('cloud.dynamic') }} · {{ tk.memory }} · {{ tk.groups.join(', ') }}</span></div>
+                <div class="font-semibold">{{ tk.name }} <span class="text-sm font-normal text-muted">{{ sw.label(tk.type) }} {{ tk.version }} · {{ tk.static ? t('cloud.static') : t('cloud.dynamic') }} · {{ tk.memory }} · {{ tk.groups.join(', ') }}</span></div>
                 <div class="flex gap-1">
                   <UBadge v-if="tk.maintenance" color="warning" variant="subtle" :label="t('cloud.maintenanceOn')" />
                   <UBadge v-if="tk.enabled === false" color="neutral" variant="subtle" :label="t('common.disabled')" />
@@ -147,9 +147,12 @@
             <template v-if="editor.kind === 'task'">
               <div class="grid gap-2 sm:grid-cols-3">
                 <UFormField :label="t('common.name')"><UInput v-model="editor.model.name" :disabled="!!editor.existing" /></UFormField>
-                <UFormField :label="t('cloud.type')"><USelect v-model="editor.model.type" :items="['paper', 'velocity']" :disabled="!!editor.existing" /></UFormField>
-                <UFormField :label="t('cloud.version')"><UInput v-model="editor.model.version" /></UFormField>
-                <UFormField :label="t('cloud.memory')"><UInput v-model="editor.model.memory" placeholder="1G" /></UFormField>
+                <UFormField :label="t('cloud.type')"><USelect v-model="editor.model.type" :items="sw.items()" :disabled="!!editor.existing" class="w-full" /></UFormField>
+                <UFormField :label="t('cloud.version')">
+                  <UInput v-model="editor.model.version" :list="`versions-${editor.model.type}`" :placeholder="taskVersions[0] || ''" autocomplete="off" />
+                  <datalist :id="`versions-${editor.model.type}`"><option v-for="v in taskVersions" :key="v" :value="v" /></datalist>
+                </UFormField>
+                <UFormField :label="t('cloud.memory')" :error="memoryProblem(editor.model.memory) ? t('wizard.memoryInvalid') : undefined"><UInput v-model="editor.model.memory" placeholder="1G" /></UFormField>
                 <UFormField :label="t('cloud.min')"><UInput v-model.number="editor.model.minServices" type="number" /></UFormField>
                 <UFormField :label="t('cloud.max')"><UInput v-model.number="editor.model.maxServices" type="number" /></UFormField>
               </div>
@@ -174,7 +177,9 @@
                 <UFormField :label="t('cloud.scaleUpAt')"><UInput v-model.number="editor.model.autoscale.scaleUpAt" type="number" step="0.05" /></UFormField>
                 <UFormField :label="t('cloud.scaleDown')"><UInput v-model.number="editor.model.autoscale.scaleDownAfterMinutes" type="number" /></UFormField>
               </div>
-              <UCheckbox v-if="!editor.existing && editor.model.type === 'paper'" v-model="editor.eula" :label="t('cloud.eula')" />
+              <UAlert v-if="!sw.isProxy(editor.model.type) && !sw.info(editor.model.type).proxied" color="info" variant="subtle" icon="i-lucide-info" :description="t('cloud.notProxied', { s: sw.label(editor.model.type) })" />
+              <UAlert v-else-if="!sw.isProxy(editor.model.type) && !sw.info(editor.model.type).bridge" color="neutral" variant="subtle" icon="i-lucide-info" :description="t(editor.model.type === 'fabric' ? 'cloud.fabricHint' : 'cloud.noBridge', { s: sw.label(editor.model.type) })" />
+              <UCheckbox v-if="!editor.existing && !sw.isProxy(editor.model.type)" v-model="editor.eula" :label="t('cloud.eula')" />
             </template>
             <template v-else>
               <UFormField :label="t('common.name')"><UInput v-model="editor.model.name" :disabled="!!editor.existing" /></UFormField>
@@ -263,7 +268,17 @@ async function upload (e: Event) {
 }
 
 // ---------------------------------------------------------------- task / group editor
+const sw = useSoftware()
+const taskVersions = ref<string[]>([])
 const editor = reactive<any>({ open: false, kind: 'task', existing: null, model: {}, json: '', groupsText: '', templatesText: '', eula: false, title: '' })
+// version suggestions for the chosen software (free input stays possible)
+watch(() => editor.open && editor.kind === 'task' ? editor.model.type : null, async (type) => {
+  taskVersions.value = []
+  if (!type) return
+  try { taskVersions.value = (await sw.loadVersions(type)).slice(0, 40) } catch {}
+  // a new task starts with the newest version of the chosen software (Velocity and Minecraft versions differ)
+  if (!editor.existing && editor.model.type === type && taskVersions.value.length && !taskVersions.value.includes(editor.model.version)) editor.model.version = taskVersions.value[0]
+})
 const saving = ref(false)
 function editTask (tk: any) {
   const m = tk ? JSON.parse(JSON.stringify(tk)) : { name: '', type: 'paper', version: '', memory: '1G', minServices: 1, maxServices: 1, static: false, enabled: true, autostart: false, maintenance: false, groups: [], templates: [] }
@@ -286,6 +301,7 @@ async function saveEditor () {
     const m = { ...editor.model, ...extra, templates: list(editor.templatesText) }
     if (editor.kind === 'task') {
       m.groups = list(editor.groupsText)
+      m.memory = normalizeMemory(m.memory) || m.memory
       for (const k of Object.keys(m.restart)) if (m.restart[k] === '' || m.restart[k] === undefined) delete m.restart[k]
       if (editor.existing) await put(`/cloud/tasks/${m.name}`, m)
       else await post('/cloud/tasks', { ...m, eula: editor.eula })

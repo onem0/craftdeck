@@ -8,8 +8,8 @@
           <UInput v-model.number="port" type="number" :min="1024" :max="65535" class="w-40" :disabled="!!setup?.proxy && !setup.proxy.createdBySetup" />
         </UFormField>
         <template v-if="setup?.needsLobby">
-          <UFormField :label="t('setup.lobbyMemory')" :description="t('setup.lobbyHint')">
-            <USelect v-model="memory" :items="['512M', '768M', '1G', '2G', '3G', '4G']" class="w-40" />
+          <UFormField :label="t('setup.lobbyMemory')" :description="t('setup.lobbyHint')" :error="memoryProblem(memory) ? t('wizard.memoryInvalid') : undefined">
+            <UInput v-model="memory" placeholder="1G" class="w-40" />
           </UFormField>
         </template>
         <div class="rounded border border-default p-3">
@@ -32,7 +32,7 @@
     <template #footer>
       <div class="flex w-full justify-end gap-2">
         <UButton color="neutral" variant="ghost" :label="t('common.close')" @click="dialogOpen = false" />
-        <UButton v-if="!result" icon="i-lucide-rocket" :label="t('setup.start')" :disabled="!eula" :loading="busy" @click="run" />
+        <UButton v-if="!result" icon="i-lucide-rocket" :label="t('setup.start')" :disabled="!eula || (!!setup?.needsLobby && memoryProblem(memory))" :loading="busy" @click="run" />
       </div>
     </template>
   </UModal>
@@ -58,7 +58,7 @@ async function run () {
   error.value = ''
   log.value = []
   try {
-    let j = await post('/setup', { eula: true, proxyPort: port.value, lobbyMemory: memory.value })
+    let j = await post('/setup', { eula: true, proxyPort: port.value, lobbyMemory: normalizeMemory(memory.value) || memory.value })
     let seen = 0
     while (j.state === 'running') {
       await new Promise(r => setTimeout(r, 1000))

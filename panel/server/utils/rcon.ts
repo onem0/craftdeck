@@ -121,7 +121,7 @@ export function stripColors (s: string): string {
 }
 
 export async function rcon (s: ServerEntry, command: string, timeoutMs?: number): Promise<string> {
-  if (s.type !== 'paper') throw createError({ statusCode: 400, statusMessage: 'RCON is only available on Paper servers' })
+  if (!isGameServer(s)) throw createError({ statusCode: 400, statusMessage: 'RCON is only available on Minecraft servers (not on the proxy)' })
   oneLine(command, 4000)
   const info = rconInfo(s)
   if (!info.enabled) throw createError({ statusCode: 409, statusMessage: `RCON is not enabled on ${s.id}` })

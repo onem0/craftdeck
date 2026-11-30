@@ -1,4 +1,4 @@
-// Worlds of a Paper server: dimensions with size, gamerules, time/weather, world border,
+// Worlds of a Minecraft server (Paper, Purpur, Folia, Fabric, vanilla): dimensions with size, gamerules, time/weather, world border,
 // creating a new world (the old one is archived, never deleted), switching and archiving worlds.
 import { existsSync, readdirSync, readFileSync, renameSync, statSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'

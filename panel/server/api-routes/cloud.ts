@@ -62,10 +62,10 @@ export function registerCloudRoutes (): void {
     return { ...t, services: cloudOverview().services.filter(s => s.task === t.name) }
   })
 
-  route('POST', '/cloud/tasks', 'Create a task (body: TaskEntry fields; Paper tasks need eula: true)', async (event) => {
+  route('POST', '/cloud/tasks', 'Create a task (body: TaskEntry fields; Minecraft server tasks need eula: true)', async (event) => {
     const b = await body<Partial<TaskEntry> & { eula?: boolean }>(event)
     if (cloud().tasks.some(t => t.name.toLowerCase() === String(b.name || '').toLowerCase())) throw createError({ statusCode: 409, statusMessage: 'task exists' })
-    if ((b.type ?? 'paper') === 'paper' && !b.staticServiceId && !b.eula) throw createError({ statusCode: 400, statusMessage: 'The Minecraft EULA must be accepted (eula: true, https://aka.ms/MinecraftEULA)' })
+    if (!isProxyType(b.type ?? 'paper') && !b.staticServiceId && !b.eula) throw createError({ statusCode: 400, statusMessage: 'The Minecraft EULA must be accepted (eula: true, https://aka.ms/MinecraftEULA)' })
     const t = validateTask(b)
     saveTask(t)
     networkChanged()

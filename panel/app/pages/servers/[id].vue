@@ -34,13 +34,16 @@
 const route = useRoute()
 const id = computed(() => String(route.params.id))
 const { t } = useT()
+const sw = useSoftware()
 const { data: info, error, refresh } = useLoad<any>(() => `/servers/${id.value}`, 5000)
 const tab = ref(String(route.query.tab || 'overview'))
 watch(tab, v => navigateTo({ query: { ...route.query, tab: v } }, { replace: true }))
 const tabs = computed(() => {
   const all = ['overview', 'console', 'players', 'properties', 'files', 'jvm', 'plugins', 'worlds', 'updates', 'logs']
-  const hide = info.value?.type === 'velocity' ? ['properties', 'worlds'] : []
+  const s = sw.info(info.value?.type)
+  const hide = [...(s.kind === 'proxy' ? ['properties', 'worlds'] : []), ...(s.addons ? [] : ['plugins'])]
+  const label = (x: string) => x === 'plugins' && s.addons?.dir === 'mods' ? t('server.tabs.mods') : t(`server.tabs.${x}`)
   const icons: Record<string, string> = { overview: 'i-lucide-info', console: 'i-lucide-terminal', players: 'i-lucide-users', properties: 'i-lucide-sliders-horizontal', files: 'i-lucide-folder-open', jvm: 'i-lucide-cpu', plugins: 'i-lucide-puzzle', worlds: 'i-lucide-globe', updates: 'i-lucide-download', logs: 'i-lucide-file-text' }
-  return all.filter(x => !hide.includes(x)).map(x => ({ label: t(`server.tabs.${x}`), value: x, slot: x, icon: icons[x] }))
+  return all.filter(x => !hide.includes(x)).map(x => ({ label: label(x), value: x, slot: x, icon: icons[x] }))
 })
 </script>

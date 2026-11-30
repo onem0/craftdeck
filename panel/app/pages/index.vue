@@ -33,7 +33,7 @@
           <dl class="grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
             <dt class="text-muted">{{ t('common.players') }}</dt>
             <dd>{{ s.players ? s.players.length : '–' }}<span v-if="s.maxPlayers"> / {{ s.maxPlayers }}</span></dd>
-            <template v-if="s.type === 'paper'">
+            <template v-if="sw.paperFamily(s.type)">
               <dt class="text-muted">{{ t('dashboard.tps') }} / {{ t('dashboard.mspt') }}</dt>
               <dd>{{ s.tps ? s.tps[0] : '–' }} / {{ s.mspt ?? '–' }}</dd>
             </template>
@@ -73,5 +73,6 @@
 <script setup lang="ts">
 const { setup, open: openSetup } = useSetup()
 const { t, fmtDuration } = useT()
+const sw = useSoftware()
 const { data, error, loading, refresh } = useLoad<any>('/overview', 10000)
 </script>

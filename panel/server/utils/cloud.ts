@@ -49,6 +49,19 @@ export function memoryMb (size: string | null | undefined): number {
   return Number(m[1]) * (m[2]!.toUpperCase() === 'G' ? 1024 : 1)
 }
 
+/**
+ * A memory size as typed by a person ("512M", "2g", "1536 MB", "2 GB") in the -Xmx form ("512M", "2G"), or null.
+ * Whole megabytes or gigabytes only (the JVM takes no fractions); at least 128M.
+ */
+export function normalizeMemory (v: unknown): string | null {
+  const m = /^\s*(\d{1,6})\s*([MG])B?\s*$/i.exec(String(v ?? ''))
+  if (!m) return null
+  const out = `${Number(m[1])}${m[2]!.toUpperCase()}`
+  return memoryMb(out) >= 128 ? out : null
+}
+
+export const MEMORY_HINT = 'memory: e.g. 512M, 768M, 1G or 2G (whole MB/GB, at least 128M)'
+
 function props (v: unknown, what: string): Record<string, string> {
   if (v === undefined || v === null) return {}
   if (typeof v !== 'object' || Array.isArray(v)) bad(`${what}: object of key: value`)
@@ -152,11 +165,11 @@ export function validateTask (b: Partial<TaskEntry>, cur?: TaskEntry): TaskEntry
   const name = cur?.name ?? String(b.name || '')
   if (!TASK_NAME.test(name)) bad('task name: letter first, then letters, digits, "-" or "_" (max 24)')
   const type = (b.type ?? cur?.type ?? 'paper') as ServerType
-  if (type !== 'paper' && type !== 'velocity') bad('type: paper|velocity')
+  if (!isServerType(type)) bad(`type: ${SERVER_TYPES.join('|')}`)
   const version = String(b.version ?? cur?.version ?? '')
-  if (!/^[\w.\-]{1,20}$/.test(version)) bad('version: e.g. 26.3 (Paper) or 4.3.1 (Velocity)')
-  const memory = String(b.memory ?? cur?.memory ?? '1G')
-  if (!SIZE.test(memory) || memoryMb(memory) < 128) bad('memory: like 1G or 768M')
+  if (!/^[\w.\-]{1,20}$/.test(version)) bad('version: e.g. 26.3 (Minecraft) or 4.3.1 (Velocity)')
+  const memory = normalizeMemory(b.memory ?? cur?.memory ?? '1G')
+  if (!memory) bad(MEMORY_HINT)
   const groups = b.groups !== undefined ? b.groups : cur?.groups || []
   if (!Array.isArray(groups) || groups.length > 8) bad('groups: list of group names')
   for (const g of groups) if (!c.groups.some(x => x.name === g)) bad(`unknown group ${g} – create it first`)
@@ -180,6 +193,7 @@ export function validateTask (b: Partial<TaskEntry>, cur?: TaskEntry): TaskEntry
     scaleDownAfterMinutes: int(as.scaleDownAfterMinutes, 5, 1, 1440, 'autoscale.scaleDownAfterMinutes')
   }
   if (autoscale.enabled && isStatic) bad('autoscaling is only for dynamic tasks')
+  if (autoscale.enabled && !behindProxy(type)) bad(`autoscaling counts the players at the proxy – ${software(type).label} services are not behind it`)
   const deployments = (b.deployments ?? cur?.deployments ?? []) as TaskEntry['deployments']
   if (!Array.isArray(deployments) || deployments.length > 5) bad('deployments: list')
   for (const d of deployments) {
@@ -231,6 +245,8 @@ export function validateTask (b: Partial<TaskEntry>, cur?: TaskEntry): TaskEntry
     stopWarningSeconds: b.stopWarningSeconds !== undefined ? int(b.stopWarningSeconds, 60, 0, 3600, 'stopWarningSeconds') : cur?.stopWarningSeconds,
     envFiles: envFiles.map(f => expandHome(String(f)))
   }
+  if (t.build && !software(type).builds) bad(`${software(type).label} has no builds to pin (build)`)
+  if (t.groups.some(g => c.groups.find(x => x.name === g)?.fallback) && !behindProxy(type)) bad(`${software(type).label} services cannot sit behind the proxy, so they cannot be in a fallback group`)
   if (t.staticServiceId) {
     const s = getConfig().servers.find(x => x.id === t.staticServiceId)
     if (!s) bad(`staticServiceId: no registered server ${t.staticServiceId}`)

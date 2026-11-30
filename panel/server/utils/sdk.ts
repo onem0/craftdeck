@@ -205,7 +205,7 @@ export function networkSnapshot () {
     const st = serviceStatus(s.id)
     return {
       name: s.id, task: s.task, groups: task?.groups || (s.group ? [s.group] : []), node: s.node || 'local',
-      host: nodes.get(s.node || 'local')?.address || '127.0.0.1', port: s.port, type: s.type, dynamic: !!s.dynamic,
+      host: nodes.get(s.node || 'local')?.address || '127.0.0.1', port: s.port, type: s.type, proxied: behindProxy(s.type), dynamic: !!s.dynamic,
       state: serviceState(s), players: playersOnService(s.id), maxPlayers: Number(st?.server?.maxPlayers || task?.maxPlayers || 0),
       maintenance: c.cloud.maintenance || !!task?.maintenance || (task?.groups || []).some(g => c.cloud.groups.find(x => x.name === g)?.maintenance)
     }

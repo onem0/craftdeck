@@ -34,7 +34,7 @@
     <FileBrowser v-if="configDir" :id="id" :key="configDir" :start="configDir" />
     <UCard>
       <template #header>
-        <div class="font-semibold">{{ t('plugins.search') }} <span v-if="data?.mcVersion || type === 'velocity'" class="text-xs text-muted">· {{ t('plugins.fits', { v: type === 'velocity' ? 'Velocity' : 'MC ' + data?.mcVersion }) }}</span></div>
+        <div class="font-semibold">{{ t('plugins.search') }} <span v-if="data?.mcVersion || sw.isProxy(type)" class="text-xs text-muted">· {{ t('plugins.fits', { v: sw.isProxy(type) ? sw.label(type) : `${sw.label(type)} ${data?.mcVersion}` }) }}</span></div>
       </template>
       <form class="flex gap-2" @submit.prevent="search">
         <UInput v-model="q" icon="i-lucide-search" class="flex-1" placeholder="Search Modrinth …" />
@@ -61,6 +61,7 @@ const props = defineProps<{ id: string; type: string }>()
 const emit = defineEmits<{ changed: [] }>()
 const { t, fmtBytes } = useT()
 const { get, post, del, request, waitJob } = useApi()
+const sw = useSoftware()
 const toast = useToast()
 const { data, refresh } = useLoad<any>(() => `/servers/${props.id}/plugins`)
 const updates = ref<Record<string, any>>({})

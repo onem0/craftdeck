@@ -15,9 +15,9 @@ const MAX_ENTRIES = 200_000
 
 /** Paths that never belong into a template (runtime files of a server). */
 export const TEMPLATE_EXCLUDES = ['.craftdeck/**', '**/*.env', '**/forwarding.secret', 'logs/**', 'cache/**', 'libraries/**', 'versions/**', 'crash-reports/**', 'craftdeck-backups/**',
-  '.craftdeck-tmp/**', 'paper.jar', 'velocity.jar', '*.jar.bak', 'start.sh', '**/session.lock', 'plugins/*/status.json',
+  '.craftdeck-tmp/**', 'paper.jar', 'purpur.jar', 'folia.jar', 'server.jar', 'fabric-server-launch.jar', 'velocity.jar', '.fabric/**', '*.jar.bak', 'start.sh', '**/session.lock', 'plugins/*/status.json',
   'plugins/CraftdeckBridge/cache.json', 'plugins/craftdeck-bridge/cache.json', 'plugins/.paper-remapped/**',
-  'plugins/spark/tmp/**', '*.bak-*', 'reset-backup-*/**', 'plugins-disabled/**']
+  'plugins/spark/tmp/**', '*.bak-*', 'reset-backup-*/**', 'plugins-disabled/**', 'mods-disabled/**']
 
 function bad (msg: string, code = 400): never {
   throw createError({ statusCode: code, statusMessage: msg })
@@ -182,7 +182,7 @@ export function createTemplate (ref: string, from?: { serverId?: string; templat
   try {
     if (from?.serverId) {
       const s = getServer(from.serverId)
-      if (javaPid(s.dir) && s.type === 'paper') {
+      if (javaPid(s.dir) && isGameServer(s)) {
         // a running server: the world may be inconsistent – allowed, but flush it first via save-all (caller)
       }
       files = copyTree(s.dir, dir, [], [...TEMPLATE_EXCLUDES, ...(from.excludes || [])])
@@ -327,12 +327,22 @@ export function readLevelDat (file: string): { dataVersion: number | null; versi
   return { dataVersion, versionName: str('Name'), levelName: str('LevelName') }
 }
 
-/** World version ("world_version") of a Minecraft version, from a Paper jar that has been run once (versions/<v>/*.jar). */
+/**
+ * World version ("world_version") of a Minecraft version: from a Paperclip jar that has been run once
+ * (versions/<v>/<type>-<v>.jar) or from a vanilla server jar (it has version.json at the top).
+ */
 export function serverWorldVersion (mcVersion: string): number | null {
   const candidates: string[] = []
-  const cacheRoot = join(CACHE_DIR, 'paper')
-  if (existsSync(cacheRoot)) for (const d of readdirSync(cacheRoot)) if (d.startsWith(mcVersion + '-')) candidates.push(join(cacheRoot, d, 'versions', mcVersion, `paper-${mcVersion}.jar`))
-  for (const s of getConfig().servers) if (s.type === 'paper') candidates.push(join(s.dir, 'versions', mcVersion, `paper-${mcVersion}.jar`))
+  for (const type of ['paper', 'purpur', 'folia'] as const) {
+    const cacheRoot = join(CACHE_DIR, type)
+    if (existsSync(cacheRoot)) for (const d of readdirSync(cacheRoot)) if (d.startsWith(mcVersion + '-')) candidates.push(join(cacheRoot, d, 'versions', mcVersion, `${type}-${mcVersion}.jar`))
+  }
+  const jars = join(CACHE_DIR, 'jars')
+  if (existsSync(jars)) for (const f of readdirSync(jars)) if (f.startsWith(`vanilla-${mcVersion}-`)) candidates.push(join(jars, f))
+  for (const s of getConfig().servers) {
+    if (software(s.type).paperclip) candidates.push(join(s.dir, 'versions', mcVersion, `${s.type}-${mcVersion}.jar`))
+    else if (s.type === 'vanilla' || s.type === 'fabric') candidates.push(join(s.dir, 'server.jar'))
+  }
   for (const jar of candidates) {
     if (!existsSync(jar)) continue
     try {

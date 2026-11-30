@@ -6,7 +6,7 @@ import { homedir, hostname, totalmem } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { randomBytes } from 'node:crypto'
 
-export type ServerType = 'paper' | 'velocity'
+// ServerType and what each type can do: software.ts
 export type ServerRole = 'proxy' | 'lobby' | 'main' | 'server'
 
 export interface PriorityConfig {
@@ -25,7 +25,7 @@ export interface ServerEntry {
   tmux: string // tmux session name
   port: number // game port (proxy: public port)
   velocityName?: string // name in velocity.toml [servers]
-  rconPort?: number // for Paper servers (password is read from server.properties)
+  rconPort?: number // for Minecraft servers (password is read from server.properties)
   autostart?: boolean // start once after every boot (default false)
   priority?: PriorityConfig
   stopWarningSeconds?: number
@@ -86,9 +86,9 @@ export interface TaskEntry {
   displayName?: string
   groups: string[] // first = main group
   type: ServerType
-  version: string // Paper: MC version (26.3), Velocity: 4.3.1
-  build?: number // pinned build, otherwise the newest stable build when the jar is cached
-  memory: string // -Xmx, e.g. "1G"
+  version: string // Minecraft version (26.3) – Velocity: its own version (4.3.1)
+  build?: number // pinned build (Paper, Purpur, Folia, Velocity), otherwise the newest stable build when the jar is cached
+  memory: string // -Xmx, e.g. "1G" or "768M"
   jvmFlags: string[]
   static: boolean // static = persistent folder; dynamic = fresh from templates, deleted on stop
   staticDir?: string // static task with exactly one service in an existing folder (e.g. ~/minecraft)
@@ -321,7 +321,7 @@ export function getServer (id: string): ServerEntry {
 }
 
 export function proxyServer (): ServerEntry | undefined {
-  return getConfig().servers.find(s => s.type === 'velocity')
+  return getConfig().servers.find(s => isProxyType(s.type))
 }
 
 // ---------------------------------------------------------------- API token (CLI)

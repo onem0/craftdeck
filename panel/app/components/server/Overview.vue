@@ -4,6 +4,7 @@
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt class="text-muted">ID</dt><dd>{{ info.id }}</dd>
         <dt class="text-muted">{{ t('server.status') }}</dt><dd><StatusBadge :running="info.running" :ready="info.ready" /></dd>
+        <dt class="text-muted">{{ t('server.software') }}</dt><dd>{{ sw.label(info.type) }}</dd>
         <dt class="text-muted">{{ t('common.version') }}</dt><dd>{{ info.version || '–' }}</dd>
         <dt class="text-muted">{{ t('server.port') }}</dt><dd>{{ info.port }}</dd>
         <dt class="text-muted">{{ t('server.pid') }}</dt><dd>{{ info.pid || '–' }}</dd>
@@ -11,8 +12,8 @@
         <dt class="text-muted">{{ t('server.dir') }}</dt><dd class="break-all"><code>{{ info.dir }}</code></dd>
         <dt class="text-muted">{{ t('dashboard.ram') }}</dt><dd>{{ info.stats ? info.stats.rssMb + ' MB' : '–' }} <span v-if="info.jvm?.xmx" class="text-muted">(-Xmx{{ info.jvm.xmx }})</span></dd>
         <dt class="text-muted">{{ t('dashboard.cpu') }}</dt><dd>{{ info.stats?.cpuPct ?? '–' }} % · {{ t('jvm.cpus') }}: {{ info.priorityNow?.cpus || '–' }}</dd>
-        <template v-if="info.type === 'paper'"><dt class="text-muted">TPS / MSPT</dt><dd>{{ info.tps ? info.tps.join(' · ') : '–' }} / {{ info.mspt ?? '–' }}</dd></template>
-        <dt class="text-muted">RCON</dt><dd>{{ info.type === 'paper' ? (info.rcon ? t('common.on') : t('common.off')) : '–' }}</dd>
+        <template v-if="sw.paperFamily(info.type)"><dt class="text-muted">TPS / MSPT</dt><dd>{{ info.tps ? info.tps.join(' · ') : '–' }} / {{ info.mspt ?? '–' }}</dd></template>
+        <dt class="text-muted">RCON</dt><dd>{{ !sw.isProxy(info.type) ? (info.rcon ? t('common.on') : t('common.off')) : '–' }}</dd>
       </dl>
     </UCard>
     <UCard>
@@ -43,6 +44,7 @@ const props = defineProps<{ info: any }>()
 const emit = defineEmits<{ changed: [] }>()
 const { t } = useT()
 const { put, del, waitJob } = useApi()
+const sw = useSoftware()
 const toast = useToast()
 const name = ref(props.info.name)
 const warn = ref(props.info.stopWarningSeconds)

@@ -20,9 +20,11 @@ export interface BridgeState {
   onRestart: boolean // swap on the next start
 }
 
-function platformOf (s: ServerEntry): BridgePlatform { return s.type === 'velocity' ? 'velocity' : 'paper' }
+/** The bridge a server runs – null for software that cannot load it (vanilla, Fabric, Folia). */
+function platformOf (s: ServerEntry): BridgePlatform | null { return software(s.type).bridge }
 
-function bridgeJarsIn (dir: string, platform: BridgePlatform): string[] {
+function bridgeJarsIn (dir: string, platform: BridgePlatform | null): string[] {
+  if (!platform) return []
   const p = join(dir, 'plugins')
   if (!existsSync(p)) return []
   return readdirSync(p).filter(f => BRIDGE_PATTERN[platform].test(f))
@@ -30,7 +32,7 @@ function bridgeJarsIn (dir: string, platform: BridgePlatform): string[] {
 
 export function bridgeState (s: ServerEntry): BridgeState {
   const platform = platformOf(s)
-  const shipped = shippedBridge(platform)
+  const shipped = platform ? shippedBridge(platform) : null
   const jars = bridgeJarsIn(s.dir, platform)
   const jar = jars.sort().pop() || null
   const fp = jar ? jarFingerprint(join(s.dir, 'plugins', jar)) : null
@@ -46,7 +48,7 @@ export function bridgeState (s: ServerEntry): BridgeState {
 /** All services that run (or should run) a bridge: everything that belongs to the cloud or has a bridge jar. */
 export function bridgeStates (): BridgeState[] {
   return getConfig().servers
-    .filter(s => existsSync(s.dir) && (s.task || bridgeJarsIn(s.dir, platformOf(s)).length))
+    .filter(s => platformOf(s) && existsSync(s.dir) && (s.task || bridgeJarsIn(s.dir, platformOf(s)).length))
     .map(bridgeState)
 }
 
@@ -75,7 +77,8 @@ export function installBridge (dir: string, platform: BridgePlatform, backupId: 
 export function applyPendingBridge (s: ServerEntry, job: Job): void {
   if (!s.bridgeOnRestart) return
   if (javaPid(s.dir)) return
-  installBridge(s.dir, platformOf(s), s.id, job)
+  const platform = platformOf(s)
+  if (platform) installBridge(s.dir, platform, s.id, job)
   updateConfig(c => { const e = c.servers.find(x => x.id === s.id); if (e) delete e.bridgeOnRestart })
   audit({ source: 'system', actor: 'bridge-update' }, 'bridge.update', s.id, { mode: 'on-restart' })
 }
@@ -87,6 +90,7 @@ export function setBridgeOnRestart (id: string, on: boolean): void {
 
 /** Restarts one service now (with the usual announcement and waiting time) and swaps its bridge in between. */
 export async function updateBridgeNow (s: ServerEntry, job: Job, warnSeconds?: number): Promise<void> {
+  if (!platformOf(s)) throw createError({ statusCode: 400, statusMessage: `${software(s.type).label} runs no craftdeck bridge` })
   if (s.dynamic) return rollingReplace(s.task!, job, warnSeconds, [s.id])
   setBridgeOnRestart(s.id, true)
   const fresh = getServer(s.id)
@@ -106,6 +110,7 @@ export async function updateBridgeNow (s: ServerEntry, job: Job, warnSeconds?: n
 export async function rollingReplace (taskName: string, job: Job, warnSeconds?: number, only?: string[]): Promise<void> {
   const task = getTask(taskName)
   if (task.static) throw createError({ statusCode: 400, statusMessage: `${task.name} is a static task – use "now" or "on restart" for its service` })
+  if (!software(task.type).bridge) { jobLog(job, `${task.name}: ${software(task.type).label} runs no craftdeck bridge`); return }
   const outdated = () => servicesOf(task.name)
     .filter(s => s.desired === 'running' && (!only || only.includes(s.id)))
     .map(s => ({ s, b: bridgeState(s) }))

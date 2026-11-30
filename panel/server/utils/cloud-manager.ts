@@ -105,7 +105,7 @@ async function tick (): Promise<void> {
     // 2. minimum services and autoscaling (dynamic tasks)
     const network = proxyRunning()
     for (const task of [...c.cloud.tasks].sort((a, b) => a.startOrder - b.startOrder)) {
-      if (task.static || task.type !== 'paper' || task.enabled === false) continue
+      if (task.static || isProxyType(task.type) || task.enabled === false) continue
       if ((startBlockedUntil.get(task.name) || 0) > Date.now() || launching.has(task.name)) continue
       const mine = getConfig().servers.filter(s => s.task === task.name)
       if (mine.some(s => serviceOps.has(s.id) || serviceState(s) === 'prepared' || serviceState(s) === 'starting')) continue

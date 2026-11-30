@@ -34,7 +34,7 @@
           <div class="grid gap-3 sm:grid-cols-2">
             <UFormField label="ID"><UInput v-model="reg.id" placeholder="survival" /></UFormField>
             <UFormField :label="t('common.name')"><UInput v-model="reg.name" /></UFormField>
-            <UFormField :label="t('server.type')"><USelect v-model="reg.type" :items="['paper', 'velocity']" /></UFormField>
+            <UFormField :label="t('server.type')"><USelect v-model="reg.type" :items="sw.items()" class="w-full" /></UFormField>
             <UFormField :label="t('server.role')"><USelect v-model="reg.role" :items="['server', 'main', 'lobby', 'proxy']" /></UFormField>
             <UFormField :label="t('server.dir')" class="sm:col-span-2"><UInput v-model="reg.dir" placeholder="/home/user/minecraft" class="w-full" /></UFormField>
             <UFormField :label="t('server.tmux')"><UInput v-model="reg.tmux" /></UFormField>
@@ -57,6 +57,7 @@
 const { t } = useT()
 const { data, refresh } = useLoad<any[]>('/servers', 5000)
 const { post } = useApi()
+const sw = useSoftware()
 const regOpen = ref(false)
 const reg = reactive({ id: '', name: '', type: 'paper', role: 'server', dir: '', tmux: '', port: undefined as number | undefined, velocityName: '' })
 async function register () {

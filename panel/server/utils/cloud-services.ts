@@ -1,6 +1,6 @@
 // Services: preparing (templates, jar, ports, RCON, start.sh), starting, stopping, deleting and copying back
 // into templates. A service is a ServerEntry with a task, so every server page of the panel works for it.
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, readdirSync, renameSync, lstatSync, chmodSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, readdirSync, renameSync, lstatSync, chmodSync, copyFileSync, cpSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -33,7 +33,7 @@ function usedPorts (): Set<number> {
   for (const e of getConfig().servers) {
     used.add(e.port)
     if (e.rconPort) used.add(e.rconPort)
-    if (e.type === 'paper' && existsSync(e.dir)) used.add(Number(readProperties(e.dir)['rcon.port'] || 0))
+    if (isGameServer(e) && existsSync(e.dir)) used.add(Number(readProperties(e.dir)['rcon.port'] || 0))
   }
   for (const p of reservedPorts) used.add(p)
   return used
@@ -89,8 +89,20 @@ function shq (v: string): string {
   return `'${v.replace(/'/g, `'\\''`)}'`
 }
 
+/** start.sh lines that hand the proxy's modern forwarding secret to a server (Paper config / FabricProxy-Lite read it from the environment). */
+export function forwardingEnv (type: ServerType, secretFile: string): string[] {
+  const q = shq(secretFile)
+  switch (software(type).forwarding) {
+    case 'paper': return [`export PAPER_VELOCITY_SECRET="$(cat ${q})"`]
+    // hackMessageChain: no "chat validation" kicks when players switch servers
+    case 'fabric': return [`export FABRIC_PROXY_SECRET="$(cat ${q})" FABRIC_PROXY_HACK_MESSAGE_CHAIN=true`]
+    default: return []
+  }
+}
+
 function writeStartSh (s: ServerEntry, task: TaskEntry, _group: GroupEntry | undefined): void {
   const proxy = proxyServer()
+  const sw = software(task.type)
   const groups = task.groups.map(g => cloud().groups.find(x => x.name === g)).filter(Boolean) as GroupEntry[]
   const flags = [...new Set([...groups.flatMap(g => g.jvmFlags), ...task.jvmFlags])]
   const lines = [
@@ -101,15 +113,14 @@ function writeStartSh (s: ServerEntry, task: TaskEntry, _group: GroupEntry | und
     '[ -f .craftdeck/env ] && { set -a; . ./.craftdeck/env; set +a; }',
     `export CRAFTDECK_SERVICE=${shq(s.id)} CRAFTDECK_TASK=${shq(task.name)} CRAFTDECK_GROUP=${shq(groups[0]?.name || '')} CRAFTDECK_NODE=${shq(task.node)}`
   ]
-  // the proxy's modern forwarding secret (Paper reads it from the environment)
-  if (task.type === 'paper' && proxy) lines.push(`export PAPER_VELOCITY_SECRET="$(cat ${shq(proxySecretFile(proxy))})"`)
+  // the proxy's modern forwarding secret
+  if (proxy) lines.push(...forwardingEnv(task.type, proxySecretFile(proxy)))
   const env = { ...Object.assign({}, ...groups.map(g => g.env || {})), ...(task.env || {}) } as Record<string, string>
   for (const [k, v] of Object.entries(env)) lines.push(`export ${k}=${shq(v)}`)
   for (const f of task.envFiles) lines.push(`[ -f ${shq(f)} ] && { set -a; . ${shq(f)}; set +a; }`)
-  lines.push('chmod 600 server.properties config/paper-global.yml 2>/dev/null')
-  const jar = task.type === 'paper' ? 'paper.jar' : 'velocity.jar'
+  if (sw.kind === 'server') lines.push(`chmod 600 server.properties${sw.paperConfig ? ' config/paper-global.yml' : ''} 2>/dev/null`)
   // not exec: the exit code tells the manager whether it was a clean stop or a crash
-  lines.push(buildJavaLine({ xms: null, xmx: task.memory, flags, jar, args: task.type === 'paper' ? ['--nogui'] : [] }).replace(/^exec /, ''))
+  lines.push(buildJavaLine({ xms: null, xmx: task.memory, flags, jar: sw.jar, args: sw.args }).replace(/^exec /, ''))
   lines.push('code=$?')
   lines.push('mkdir -p .craftdeck && echo "$code $(date +%s)" > .craftdeck/last-exit')
   lines.push('exit $code')
@@ -117,7 +128,7 @@ function writeStartSh (s: ServerEntry, task: TaskEntry, _group: GroupEntry | und
   chmodSync(join(s.dir, 'start.sh'), 0o755)
 }
 
-function ensurePaperVelocityConfig (dir: string): void {
+export function ensurePaperVelocityConfig (dir: string): void {
   const f = join(dir, 'config', 'paper-global.yml')
   mkdirSync(join(dir, 'config'), { recursive: true })
   if (!existsSync(f)) {
@@ -130,9 +141,32 @@ function ensurePaperVelocityConfig (dir: string): void {
   writeFileSync(f, t, { mode: 0o600 })
 }
 
+/**
+ * Puts the server software into a folder: the jar (hard link to the cache) and, for Paperclip and Fabric, the shared
+ * runtime (symlinks, unless a template brought its own folder). Used for services and, with copy=true, for the
+ * self-contained servers of the wizard.
+ */
+export function installServerJar (dir: string, jar: CachedJar, copy = false): void {
+  const sw = software(jar.project)
+  const put = (src: string, dst: string) => { rmSync(dst, { force: true }); if (copy) copyFileSync(src, dst); else linkOrCopy(src, dst) }
+  put(jar.jar, join(dir, sw.jar))
+  if (!jar.runtime) return
+  if (jar.project === 'fabric') put(join(jar.runtime, 'server.jar'), join(dir, 'server.jar'))
+  for (const d of sw.paperclip ? ['libraries', 'versions', 'cache'] : ['libraries']) {
+    const p = join(dir, d)
+    const src = join(jar.runtime, d)
+    if (!existsSync(src)) continue
+    if (existsSync(p) && !lstatSync(p).isSymbolicLink()) continue // a template brought its own
+    rmSync(p, { force: true, recursive: true })
+    if (copy) cpSync(src, p, { recursive: true })
+    else symlinkSync(src, p)
+  }
+}
+
 /** Creates the folder of a new service (templates, jar, configs) and registers it. */
 export async function prepareService (task: TaskEntry, job: Job): Promise<ServerEntry> {
-  if (task.type !== 'paper') throw new Error('Only Paper tasks can create new services (the proxy is a static task with an existing folder)')
+  if (isProxyType(task.type)) throw new Error('The proxy is a static task with an existing folder – start its service instead')
+  const sw = software(task.type)
   if (task.staticDir) throw new Error(`Task ${task.name} uses the existing folder ${task.staticDir} – start its service instead`)
   const node = getNode(task.node)
   const { id, index } = nextId(task)
@@ -159,22 +193,16 @@ export async function prepareService (task: TaskEntry, job: Job): Promise<Server
         jobLog(job, `template ${ref}: ${n} files`)
       }
     }
-    // server jar and the shared Paper runtime
-    const jarPath = join(dir, 'paper.jar')
-    rmSync(jarPath, { force: true })
-    linkOrCopy(jar.jar, jarPath)
-    if (jar.runtime) {
-      for (const d of ['libraries', 'versions', 'cache']) {
-        const p = join(dir, d)
-        if (existsSync(p) && !lstatSync(p).isSymbolicLink()) continue // a template brought its own
-        rmSync(p, { force: true, recursive: true })
-        symlinkSync(join(jar.runtime, d), p)
-      }
-    }
-    // the craftdeck bridge (Paper) belongs into every service – like CloudNet's bridge module. Always the one this
-    // program version ships: a bridge jar that came with a template is replaced.
-    installBridge(dir, 'paper', id, job)
-    if (permissionsConfig().enabled) await installLuckPerms(dir, 'paper', id, job)
+    // server jar and the shared runtime (Paperclip libraries, Fabric loader)
+    installServerJar(dir, jar)
+    // the craftdeck bridge belongs into every service that can load it – like CloudNet's bridge module. Always the
+    // one this program version ships: a bridge jar that came with a template is replaced.
+    if (sw.bridge) installBridge(dir, sw.bridge, id, job)
+    else jobLog(job, `${sw.label}: no craftdeck bridge on the service (its plugins cannot use the SDK)`)
+    if (permissionsConfig().enabled && sw.luckperms) await installLuckPerms(dir, sw.luckperms, id, job)
+    // Fabric behind the proxy: modern forwarding through FabricProxy-Lite
+    const proxied = behindProxy(task.type)
+    if (sw.forwarding === 'fabric') await ensureFabricMods(dir, task.version, FABRIC_PROXY_MODS, job)
     writeFileSync(join(dir, 'eula.txt'), '# accepted when the task was created in craftdeck (https://aka.ms/MinecraftEULA)\neula=true\n')
     // server.properties: template + group + task + managed values
     const props: Record<string, string> = {}
@@ -182,29 +210,30 @@ export async function prepareService (task: TaskEntry, job: Job): Promise<Server
     Object.assign(props, task.properties)
     const rconPassword = randomBytes(24).toString('base64url')
     Object.assign(props, {
-      'server-ip': node.address === '127.0.0.1' ? '127.0.0.1' : '',
+      // behind the proxy: only reachable on the node address; vanilla services are their own public servers
+      'server-ip': proxied && node.address === '127.0.0.1' ? '127.0.0.1' : '',
       'server-port': String(port),
       'enable-rcon': 'true',
       'rcon.port': String(rconPort),
       'rcon.password': rconPassword,
       'broadcast-rcon-to-ops': 'false',
       'enable-query': 'false',
-      'online-mode': 'false', // behind Velocity (modern forwarding)
-      'network-compression-threshold': '-1'
+      'online-mode': proxied ? 'false' : 'true', // behind Velocity: modern forwarding does the authentication
+      ...(proxied ? { 'network-compression-threshold': '-1' } : {})
     })
     if (task.maxPlayers) props['max-players'] = String(task.maxPlayers)
     const spFile = join(dir, 'server.properties')
     const cur = existsSync(spFile) ? readFileSync(spFile, 'utf8') : '#Minecraft server properties (craftdeck service)\n'
-    // services are only reachable through the proxy; new Paper versions write white-list=true into a fresh
-    // server.properties – keep it off unless a template, group or task sets it
+    // new Minecraft versions write white-list=true into a fresh server.properties – keep it off unless a template,
+    // group or task sets it (like the servers of the wizard; behind the proxy they are only reachable through it)
     if (!('white-list' in props) && !/^white-list=/m.test(cur)) props['white-list'] = 'false'
     writeFileSync(spFile, updatePropertiesText(cur, props), { mode: 0o600 })
     chmodSync(spFile, 0o600)
-    ensurePaperVelocityConfig(dir)
+    if (sw.paperConfig) ensurePaperVelocityConfig(dir)
     const entry: ServerEntry = {
       id, name, type: task.type,
       role: groups.some(g => g.fallback) || task.groups[0] === 'lobby' ? 'lobby' : 'server',
-      dir, tmux: tmuxName(id), port, rconPort, velocityName: id,
+      dir, tmux: tmuxName(id), port, rconPort, velocityName: proxied ? id : undefined,
       autostart: false, priority: task.priority, stopWarningSeconds: task.stopWarningSeconds ?? (dynamic ? 0 : undefined),
       task: task.name, group: task.groups[0], node: node.id, dynamic, desired: 'running',
       createdAt: new Date().toISOString(), mcVersion: task.version
@@ -212,7 +241,7 @@ export async function prepareService (task: TaskEntry, job: Job): Promise<Server
     writeStartSh(entry, task, groups[0])
     updateConfig(c => { c.servers.push(entry) })
     provisionService(entry)
-    jobLog(job, `${name}: port ${port}, RCON ${rconPort} (password in server.properties, mode 600)`)
+    jobLog(job, `${name}: ${sw.label} ${task.version}, port ${port}${proxied ? '' : ' (own server, online-mode – not behind the proxy)'}, RCON ${rconPort} (password in server.properties, mode 600)`)
     return entry
   } catch (e) {
     setTransient(id, null)
@@ -228,7 +257,7 @@ export async function startService (s: ServerEntry, job: Job): Promise<void> {
   serviceOps.add(s.id)
   try {
     const task = s.task ? cloud().tasks.find(t => t.name === s.task) : undefined
-    if (task && !task.staticServiceId && task.type === 'paper' && existsSync(s.dir)) {
+    if (task && !task.staticServiceId && !isProxyType(task.type) && existsSync(s.dir)) {
       // keep start.sh in line with the task (memory, flags, env files)
       const g = cloud().groups.find(x => x.name === task.groups[0])
       writeStartSh(s, task, g)
@@ -328,7 +357,7 @@ export async function deleteService (s: ServerEntry, job: Job): Promise<void> {
 export async function copyToTemplate (s: ServerEntry, ref: string, includes: string[], excludes: string[], job: Job): Promise<number> {
   const dst = templateDir(ref)
   mkdirSync(dst, { recursive: true, mode: 0o700 })
-  if (javaPid(s.dir) && s.type === 'paper') {
+  if (javaPid(s.dir) && isGameServer(s)) {
     await tryRcon(s, 'save-all flush')
     await sleep(1500)
     jobLog(job, 'save-all flush done (the server keeps running)')

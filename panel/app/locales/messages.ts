@@ -19,7 +19,8 @@ const en = {
     network: 'Network'
   },
   server: {
-    tabs: { overview: 'Overview', console: 'Console', players: 'Players', properties: 'server.properties', files: 'Files', jvm: 'JVM & CPU', plugins: 'Plugins', worlds: 'Worlds', updates: 'Updates', logs: 'Logs' },
+    tabs: { overview: 'Overview', console: 'Console', players: 'Players', properties: 'server.properties', files: 'Files', jvm: 'JVM & CPU', plugins: 'Plugins', mods: 'Mods', worlds: 'Worlds', updates: 'Updates', logs: 'Logs' },
+    software: 'Software',
     status: 'Status', pid: 'PID', tmux: 'tmux session', port: 'Port', dir: 'Directory', autostart: 'Autostart after a reboot', autostartHint: 'Starts the server once after every boot (default: off).',
     stopWarning: 'Warning time when players are online (seconds)', displayName: 'Display name', warnTitle: 'Players online', warnText: '{n} player(s) online. They are warned and disconnected after {s} s (on a restart they are sent to the lobby).',
     stopConfirm: 'Really stop {name}?', restartConfirm: 'Really restart {name}?', new: 'New server', remove: 'Remove server',
@@ -49,8 +50,13 @@ const en = {
   jvm: { title: 'Java (start.sh)', xms: 'Initial RAM (-Xms)', xmx: 'Max RAM (-Xmx)', flags: 'Other JVM flags', line: 'Start line', cpuTitle: 'CPU & priority', cpus: 'CPU cores (taskset)', cpusHint: 'e.g. 0,1 or 2-3, empty = all', weight: 'CPU weight (1–10000)', memoryLow: 'RAM protection (MemoryLow)', now: 'Current', apply: 'Apply', applyAll: 'Apply all priorities' },
   plugins: { installed: 'Installed', search: 'Search Modrinth', upload: 'Upload jar', enable: 'Enable', disable: 'Disable', remove: 'Remove', install: 'Install', checkUpdates: 'Check for updates', update: 'Update', updateAvailable: 'Update available', upToDate: 'up to date', notOnModrinth: 'not on Modrinth', config: 'Configuration', fits: 'Fitting for {v}', downloads: 'downloads', removeConfirm: 'Remove {name}? The jar is moved to ~/.craftdeck/backups.', deps: 'Required dependencies are installed too.' },
   worlds: { level: 'Active world', dimensions: 'Dimensions', size: 'Size', gamerules: 'Gamerules', loadRules: 'Load gamerules', border: 'World border', borderSize: 'Diameter', time: 'Time', weather: 'Weather', radius: 'Radius', shape: 'Shape', center: 'Centre', progress: 'Progress', start: 'Start', pause: 'Pause', continue: 'Continue', cancel: 'Cancel', paused: 'paused/cancelled', nether: 'Nether', end: 'End', openIt: 'Open', closeIt: 'Close', newWorld: 'New world', seed: 'Seed', type: 'World type', generator: 'Generator settings (JSON)', archiveOld: 'Archive an existing world with the same name', folders: 'World folders', switch: 'Activate', archive: 'Archive', mustStop: 'The server must be stopped for this.', worldName: 'World name' },
-  updates: { current: 'Installed', latest: 'Latest stable build', check: 'Check', install: 'Install', hint: 'Downloads the latest stable build of the same version (sha256 verified), the old jar is kept as a backup. Restart afterwards.', newer: 'Newer versions (manual)', unknownJar: 'Jar not found in the Fill API (custom/older build?)' },
-  wizard: { title: 'New Paper server', id: 'Id (short, e.g. survival2)', name: 'Display name', version: 'Minecraft version', memory: 'Max RAM', port: 'Port', world: 'World', gamemode: 'Game mode', difficulty: 'Difficulty', maxPlayers: 'Max players', viewDistance: 'View distance', motd: 'MOTD', velocity: 'Register in Velocity (modern forwarding)', tryList: 'Add to the try list (fallback)', autostart: 'Autostart after boot', eula: 'I accept the Minecraft EULA (aka.ms/MinecraftEULA)', create: 'Create server', log: 'Progress' },
+  updates: { current: 'Installed', latest: 'Latest stable build', check: 'Check', install: 'Install', hint: 'Downloads the latest stable build of the same version (hash verified), the old jar is kept as a backup. Restart afterwards.', newer: 'Newer versions (manual)', unknownJar: 'Jar not known to the download API (custom/older build?)' },
+  wizard: {
+    software: 'Server software', memoryHint: 'Maximum heap (-Xmx), e.g. 512M, 1536M or 2G', memoryInvalid: 'Whole MB or GB, at least 128M – e.g. 512M or 2G',
+    allInterfaces: 'all interfaces', versionsFailed: 'The versions could not be loaded (download API not reachable) – try again later.',
+    noProxy: '{s} cannot sit behind the Velocity proxy (it has no forwarding): it becomes a server of its own with online mode on this port, and players connect to it directly.',
+    fabricProxy: 'Behind the proxy, craftdeck puts FabricProxy-Lite and the Fabric API into mods/ (Modrinth, sha512) for Velocity forwarding.',
+    title: 'New server', id: 'Id (short, e.g. survival2)', name: 'Display name', version: 'Minecraft version', memory: 'Max RAM', port: 'Port', world: 'World', gamemode: 'Game mode', difficulty: 'Difficulty', maxPlayers: 'Max players', viewDistance: 'View distance', motd: 'MOTD', velocity: 'Register in Velocity (modern forwarding)', tryList: 'Add to the try list (fallback)', autostart: 'Autostart after boot', eula: 'I accept the Minecraft EULA (aka.ms/MinecraftEULA)', create: 'Create server', log: 'Progress' },
   cloud: {
     title: 'Cloud', services: 'Services', tasks: 'Tasks', groups: 'Groups', nodes: 'Nodes', templates: 'Templates', events: 'Recent events',
     maintenance: 'Network maintenance', maintenanceOn: 'Maintenance', maintenanceHint: 'A flag for the whole network; plugins enforce it (e.g. a maintenance module).',
@@ -61,7 +67,10 @@ const en = {
     delay: 'Delay (s)', maxRestarts: 'Max restarts', window: 'within (minutes)', inMaintenance: 'During maintenance', autoscale: 'Autoscaling', playersPerService: 'Players per service', scaleUpAt: 'Scale up at (load 0–1)', scaleDown: 'Stop empty extra services after (min)',
     ram: 'RAM budget (MB)', portRange: 'Ports', usage: 'In use', copyToTemplate: 'Copy into template', deleteConfirm: 'Delete {name}?', json: 'Advanced (JSON)', jsonHint: 'All fields of the task/group as JSON – validated by the node.',
     upload: 'Upload file', uploadZip: 'Upload ZIP (unpack)', uploadWorld: 'Upload world (ZIP)', download: 'Download ZIP', from: 'Copy from server (optional)', eula: 'I accept the Minecraft EULA (aka.ms/MinecraftEULA)', enabled: 'Enabled (the manager keeps minServices running)', static_: 'Static (persistent folder)',
-    noNetwork: 'No proxy running – dynamic services are only kept running with autostart.'
+    noNetwork: 'No proxy running – dynamic services are only kept running with autostart.',
+    notProxied: '{s} services cannot sit behind the proxy: each one is a server of its own with online mode on its port from the node\'s port range, and players connect to it directly. No craftdeck bridge, LuckPerms, plugins or autoscaling.',
+    noBridge: '{s} cannot load the craftdeck bridge: plugins on its services cannot use the SDK (the proxy still tracks their players).',
+    fabricHint: 'Fabric services get FabricProxy-Lite and the Fabric API (Velocity forwarding). They run without the craftdeck bridge (no SDK modules on the service; the proxy still tracks their players) and without LuckPerms.'
   },
   modules: {
     title: 'Modules', none: 'No module yet. Plugins that use the craftdeck SDK appear here when a server with them connects.', settings: 'Settings', actions: 'Actions', status: 'Status',

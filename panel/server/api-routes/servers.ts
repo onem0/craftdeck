@@ -102,7 +102,7 @@ export function registerServerRoutes (): void {
   const PLAYER = /^[A-Za-z0-9_]{1,16}$/
   route('POST', '/servers/:id/players/:player/:action', 'Player action: kick|ban|pardon|op|deop|whitelist-add|whitelist-remove|gamemode (body: reason, mode)', async (event, p) => {
     const s = getServer(p.id!)
-    if (s.type !== 'paper') throw createError({ statusCode: 400, statusMessage: 'Player actions run on Paper servers' })
+    if (!isGameServer(s)) throw createError({ statusCode: 400, statusMessage: 'Player actions run on Minecraft servers (not on the proxy)' })
     const name = p.player!
     if (!PLAYER.test(name)) throw createError({ statusCode: 400, statusMessage: 'Invalid player name' })
     const b = await body<{ reason?: string; mode?: string }>(event)
@@ -349,7 +349,7 @@ export function registerServerRoutes (): void {
 
   // ---------------------------------------------------------------- updates (Paper / Velocity)
 
-  route('GET', '/servers/:id/update', 'Paper/Velocity build check (PaperMC Fill API)', (_e, p) => updateInfo(getServer(p.id!)))
+  route('GET', '/servers/:id/update', 'Build check of the server jar (Paper, Purpur, Folia, Velocity)', (_e, p) => updateInfo(getServer(p.id!)))
 
   route('POST', '/servers/:id/update', 'Install the latest stable build of the same version (old jar kept) (job)', async (event, p) => {
     const s = getServer(p.id!)
@@ -358,7 +358,7 @@ export function registerServerRoutes (): void {
   })
 
 
-  route('POST', '/servers/register', 'Register an existing server directory (body: id, name, type paper|velocity, role, dir, tmux, port, velocityName?)', async (event) => {
+  route('POST', '/servers/register', 'Register an existing server directory (body: id, name, type paper|purpur|folia|fabric|vanilla|velocity, role, dir, tmux, port, velocityName?)', async (event) => {
     const b = await body<Partial<ServerEntry>>(event)
     const e = registerExisting(b)
     audit(actorOf(event), 'server.register', e.id, e)
@@ -374,12 +374,19 @@ export function registerServerRoutes (): void {
 
   // ---------------------------------------------------------------- wizard / removal
 
-  route('GET', '/wizard/options', 'Data for the new-server wizard (versions, free ports)', async () => {
-    const groups = await fillVersions('paper')
-    return { paperVersions: groups.flatMap(g => g.versions).filter(v => /^\d/.test(v)).slice(0, 30), ...suggestPorts(), baseDir: expandHome(getConfig().network.newServerBaseDir), proxy: !!proxyServer() }
+  route('GET', '/wizard/options', 'Data for the new-server wizard (server software, Paper versions, free ports)', async () => {
+    const paperVersions = (await softwareVersions('paper').catch(() => [] as string[])).slice(0, 30)
+    return { software: softwareList().filter(s => s.kind === 'server'), paperVersions, ...suggestPorts(), baseDir: expandHome(getConfig().network.newServerBaseDir), proxy: !!proxyServer() }
   })
 
-  route('POST', '/servers', 'Create a new Paper server (wizard) (job)', async (event) => {
+  route('GET', '/software', 'Server software craftdeck can run (type, label, proxy support, bridge, plugins/mods)', () => softwareList())
+
+  route('GET', '/software/:type/versions', 'Versions of a server software, newest first (Vanilla/Fabric: releases)', async (_e, p) => {
+    if (!isServerType(p.type)) throw createError({ statusCode: 404, statusMessage: `Unknown server software: ${p.type}` })
+    return { type: p.type, versions: (await softwareVersions(p.type)).slice(0, 60) }
+  })
+
+  route('POST', '/servers', 'Create a new server (wizard; body: id, name, type paper|purpur|folia|fabric|vanilla, mcVersion, memory, …) (job)', async (event) => {
     const b = await body<NewServerInput>(event)
     return createServer(b, actorOf(event))
   })

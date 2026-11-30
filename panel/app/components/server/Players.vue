@@ -5,13 +5,13 @@
       <div v-if="!info.players?.length" class="text-sm text-muted">{{ t('dashboard.noPlayers') }}</div>
       <div v-for="p in info.players || []" :key="p.name + (p.server || '')" class="flex flex-wrap items-center justify-between gap-2 border-b border-default py-2 last:border-0">
         <div><span class="font-medium">{{ p.name }}</span> <span v-if="p.server" class="text-xs text-muted">@ {{ p.server }}</span> <span v-if="p.ping !== undefined" class="text-xs text-muted">· {{ p.ping }} ms</span></div>
-        <div v-if="info.type === 'paper'" class="flex flex-wrap gap-1">
+        <div v-if="info.type !== 'velocity'" class="flex flex-wrap gap-1">
           <UButton size="xs" color="neutral" variant="soft" :label="t('players.kick')" @click="act(p.name, 'kick')" />
           <USelect size="xs" :items="modes" :placeholder="t('players.gamemode')" class="w-32" @update:model-value="(m: string) => act(p.name, 'gamemode', m)" />
         </div>
       </div>
     </UCard>
-    <UCard v-if="info.type === 'paper'">
+    <UCard v-if="info.type !== 'velocity'">
       <template #header><div class="font-semibold">{{ t('common.actions') }}</div></template>
       <div class="space-y-3">
         <UFormField :label="t('players.name')"><UInput v-model="name" placeholder="Steve" /></UFormField>
@@ -22,7 +22,7 @@
         <pre v-if="output" class="rounded bg-elevated p-2 text-xs whitespace-pre-wrap">{{ output }}</pre>
       </div>
     </UCard>
-    <UCard v-if="info.type === 'paper' && access" class="lg:col-span-2">
+    <UCard v-if="info.type !== 'velocity' && access" class="lg:col-span-2">
       <div class="grid gap-4 md:grid-cols-3">
         <div>
           <div class="mb-1 font-semibold">{{ t('players.ops') }}</div>
@@ -58,7 +58,7 @@ const actions = [
   { key: 'op', label: 'players.op', color: 'warning' }, { key: 'deop', label: 'players.deop', color: 'neutral' },
   { key: 'whitelist-add', label: 'players.whitelistAdd', color: 'primary' }, { key: 'whitelist-remove', label: 'players.whitelistRemove', color: 'neutral' }
 ] as const
-async function loadAccess () { if (props.info.type === 'paper') access.value = await get(`/servers/${props.info.id}/access`).catch(() => null) }
+async function loadAccess () { if (props.info.type !== 'velocity') access.value = await get(`/servers/${props.info.id}/access`).catch(() => null) }
 onMounted(loadAccess)
 async function act (player: string, action: string, mode?: string) {
   try {

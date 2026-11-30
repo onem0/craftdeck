@@ -1,4 +1,5 @@
-// Plugins of a server: list, enable/disable (plugins-disabled/), upload, Modrinth search/install/update.
+// Plugins (or Fabric mods) of a server: list, enable/disable (plugins-disabled/ or mods-disabled/), upload, Modrinth
+// search/install/update. The folder and the Modrinth loaders come from the server's software (software.ts).
 import { existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync, copyFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -7,12 +8,26 @@ const MODRINTH = 'https://api.modrinth.com/v2'
 
 export interface InstalledPlugin { file: string; enabled: boolean; size: number; mtime: string; meta: PluginMeta | null; configDir: string | null }
 
+function addonDir (s: ServerEntry): 'plugins' | 'mods' {
+  const a = software(s.type).addons
+  if (!a) throw createError({ statusCode: 400, statusMessage: `${software(s.type).label} has no plugins or mods` })
+  return a.dir
+}
+
 function dirs (s: ServerEntry) {
-  return { on: join(s.dir, 'plugins'), off: join(s.dir, 'plugins-disabled') }
+  const d = addonDir(s)
+  return { on: join(s.dir, d), off: join(s.dir, `${d}-disabled`), name: d }
+}
+
+/** Absolute path of an installed jar (enabled or disabled). */
+function jarPath (s: ServerEntry, p: InstalledPlugin): string {
+  const { on, off } = dirs(s)
+  return join(p.enabled ? on : off, p.file)
 }
 
 export function listPlugins (s: ServerEntry): InstalledPlugin[] {
-  const { on, off } = dirs(s)
+  if (!software(s.type).addons) return []
+  const { on, off, name } = dirs(s)
   const out: InstalledPlugin[] = []
   for (const [dir, enabled] of [[on, true], [off, false]] as const) {
     if (!existsSync(dir)) continue
@@ -23,7 +38,7 @@ export function listPlugins (s: ServerEntry): InstalledPlugin[] {
       if (!st.isFile()) continue
       const meta = readPluginMeta(full)
       let configDir: string | null = null
-      if (meta) {
+      if (meta && name === 'plugins') {
         for (const cand of [meta.name, meta.name.toLowerCase()]) {
           if (existsSync(join(on, cand)) && statSync(join(on, cand)).isDirectory()) { configDir = `plugins/${cand}`; break }
         }
@@ -68,7 +83,7 @@ export function removePlugin (s: ServerEntry, file: string): string {
 export function uploadPlugin (s: ServerEntry, filename: string, data: Buffer): { file: string; sha256: string } {
   const n = safeJarName(filename)
   if (data.length > 100 * 1024 * 1024) throw createError({ statusCode: 413, statusMessage: 'Jar too large' })
-  if (!isJarWithPluginMeta(new Uint8Array(data))) throw createError({ statusCode: 400, statusMessage: 'Not a plugin jar (no plugin.yml / paper-plugin.yml / velocity-plugin.json)' })
+  if (!isJarWithPluginMeta(new Uint8Array(data))) throw createError({ statusCode: 400, statusMessage: 'Not a plugin or mod jar (no plugin.yml / paper-plugin.yml / velocity-plugin.json / fabric.mod.json)' })
   const { on } = dirs(s)
   mkdirSync(on, { recursive: true })
   const target = join(on, n)
@@ -87,18 +102,18 @@ export function uploadPlugin (s: ServerEntry, filename: string, data: Buffer): {
 
 /** Loader facets for a server type. */
 export function loadersFor (s: ServerEntry): string[] {
-  return s.type === 'velocity' ? ['velocity'] : ['paper', 'bukkit', 'spigot', 'purpur', 'folia']
+  return software(s.type).addons?.loaders || []
 }
 
 export function mcVersionOf (s: ServerEntry): string | null {
-  if (s.type === 'velocity') return null
+  if (isProxyType(s.type)) return null
   if (s.mcVersion) return s.mcVersion
   return serverVersion(s)?.split('-')[0] || null
 }
 
 export async function modrinthSearch (s: ServerEntry, query: string, offset = 0) {
   const loaders = loadersFor(s)
-  const facets: string[][] = [['project_type:plugin'], loaders.map(l => `categories:${l}`)]
+  const facets: string[][] = [[`project_type:${software(s.type).addons?.projectType || 'plugin'}`], loaders.map(l => `categories:${l}`)]
   const mc = mcVersionOf(s)
   if (mc) facets.push([`versions:${mc}`])
   const url = `${MODRINTH}/search?query=${encodeURIComponent(oneLine(query, 100))}&limit=20&offset=${Math.max(0, offset | 0)}&facets=${encodeURIComponent(JSON.stringify(facets))}`
@@ -123,10 +138,7 @@ export async function modrinthVersions (s: ServerEntry, project: string): Promis
 
 async function installedHashes (s: ServerEntry): Promise<Map<string, string>> {
   const m = new Map<string, string>() // sha512 -> file
-  for (const p of listPlugins(s)) {
-    const f = join(s.dir, p.enabled ? 'plugins' : 'plugins-disabled', p.file)
-    m.set(await hashFile(f, 'sha512'), p.file)
-  }
+  for (const p of listPlugins(s)) m.set(await hashFile(jarPath(s, p), 'sha512'), p.file)
   return m
 }
 
@@ -142,7 +154,7 @@ export async function modrinthInstall (s: ServerEntry, project: string, job: Job
     const vs = await modrinthVersions(s, project)
     v = vs.find(x => x.version_type === 'release') || vs[0]
   }
-  if (!v) throw new Error(`No version of ${project} fits ${s.type === 'velocity' ? 'Velocity' : 'MC ' + mcVersionOf(s)}`)
+  if (!v) throw new Error(`No version of ${project} fits ${isProxyType(s.type) ? software(s.type).label : `${software(s.type).label} ${mcVersionOf(s)}`}`)
   const file = v.files.find(f => f.primary) || v.files[0]
   if (!file) throw new Error('Version has no files')
   const installed: string[] = []
@@ -151,10 +163,10 @@ export async function modrinthInstall (s: ServerEntry, project: string, job: Job
     jobLog(job, `${file.filename} is already installed`)
   } else {
     const name = safeJarName(file.filename)
-    const target = join(s.dir, 'plugins', name)
+    const target = join(dirs(s).on, name)
     jobLog(job, `Downloading ${name} (${v.version_number}) …`)
     await downloadVerified(file.url, target, { algo: 'sha512', value: file.hashes.sha512 }, 150 * 1024 * 1024)
-    jobLog(job, `sha512 verified, installed plugins/${name}`)
+    jobLog(job, `sha512 verified, installed ${dirs(s).name}/${name}`)
     installed.push(name)
     pendingRestart.add(s.id)
   }
@@ -169,7 +181,7 @@ export async function modrinthInstall (s: ServerEntry, project: string, job: Job
 export async function modrinthUpdates (s: ServerEntry) {
   const plugins = listPlugins(s)
   const byHash = new Map<string, InstalledPlugin>()
-  for (const p of plugins) byHash.set(await hashFile(join(s.dir, p.enabled ? 'plugins' : 'plugins-disabled', p.file), 'sha512'), p)
+  for (const p of plugins) byHash.set(await hashFile(jarPath(s, p), 'sha512'), p)
   const hashes = [...byHash.keys()]
   if (!hashes.length) return []
   const known = await getJson<Record<string, MrVersion>>(`${MODRINTH}/version_files`, {
@@ -206,8 +218,8 @@ export async function modrinthUpdate (s: ServerEntry, file: string, job: Job) {
   if (!u?.updateAvailable || !u.latestId) { jobLog(job, 'No update available'); return { changed: false } }
   const v = await getJson<MrVersion>(`${MODRINTH}/version/${u.latestId}`)
   const f = v.files.find(x => x.primary) || v.files[0]!
-  const enabledDir = existsSync(join(s.dir, 'plugins', n)) ? 'plugins' : 'plugins-disabled'
-  const target = join(s.dir, enabledDir, safeJarName(f.filename))
+  const { on, off } = dirs(s)
+  const target = join(existsSync(join(on, n)) ? on : off, safeJarName(f.filename))
   const tmp = join(s.dir, '.craftdeck-tmp', safeJarName(f.filename))
   jobLog(job, `Downloading ${f.filename} …`)
   await downloadVerified(f.url, tmp, { algo: 'sha512', value: f.hashes.sha512 })
@@ -217,4 +229,36 @@ export async function modrinthUpdate (s: ServerEntry, file: string, job: Job) {
   pendingRestart.add(s.id)
   jobLog(job, `Updated ${u.name} ${u.current} -> ${v.version_number}`)
   return { changed: true, from: u.current, to: v.version_number }
+}
+
+// ---------------------------------------------------------------- mods craftdeck installs itself (Fabric behind the proxy)
+
+/** Fabric servers behind Velocity need FabricProxy-Lite (modern forwarding) and the Fabric API it depends on. */
+export const FABRIC_PROXY_MODS = [{ project: 'fabricproxy-lite', id: 'fabricproxy-lite' }, { project: 'fabric-api', id: 'fabric-api' }]
+
+/**
+ * Puts the newest fitting release of each mod into <dir>/mods (Modrinth, sha512, cached in ~/.craftdeck/cache/mods).
+ * A mod that is already there (same Fabric mod id, e.g. from a template) is left alone.
+ */
+export async function ensureFabricMods (dir: string, mcVersion: string, mods: { project: string; id: string }[], job: Job | null): Promise<void> {
+  const target = join(dir, 'mods')
+  mkdirSync(target, { recursive: true })
+  const present = new Set(readdirSync(target).filter(f => f.toLowerCase().endsWith('.jar')).map(f => readPluginMeta(join(target, f))?.id).filter(Boolean))
+  for (const m of mods) {
+    if (present.has(m.id)) continue
+    const url = `${MODRINTH}/project/${m.project}/version?loaders=${encodeURIComponent('["fabric"]')}&game_versions=${encodeURIComponent(JSON.stringify([mcVersion]))}`
+    const vs = await getJson<MrVersion[]>(url)
+    const v = vs.find(x => x.version_type === 'release') || vs[0]
+    if (!v) throw new Error(`${m.project} has no version for Minecraft ${mcVersion} yet`)
+    const f = v.files.find(x => x.primary) || v.files[0]
+    if (!f) throw new Error(`${m.project} ${v.version_number} has no files`)
+    const name = safeJarName(f.filename)
+    const cachedJar = join(CACHE_DIR, 'mods', name)
+    if (!existsSync(cachedJar)) {
+      if (job) jobLog(job, `Downloading ${name} (Modrinth, sha512) …`)
+      await downloadVerified(f.url, cachedJar, { algo: 'sha512', value: f.hashes.sha512 }, 150 * 1024 * 1024)
+    }
+    linkOrCopy(cachedJar, join(target, name))
+    if (job) jobLog(job, `${m.project} ${v.version_number} installed (mods/${name})`)
+  }
 }

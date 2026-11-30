@@ -33,7 +33,7 @@ export interface ServerStatus {
 const tpsCache = new Map<string, { t: number; tps: number[] | null; mspt: number | null; list: PlayerInfo[] | null; max: number | null }>()
 export const pendingRestart = new Set<string>()
 
-async function paperLive (s: ServerEntry): Promise<{ tps: number[] | null; mspt: number | null; list: PlayerInfo[] | null; max: number | null }> {
+async function serverLive (s: ServerEntry): Promise<{ tps: number[] | null; mspt: number | null; list: PlayerInfo[] | null; max: number | null }> {
   const c = tpsCache.get(s.id)
   // every RCON query opens a connection (Paper logs two lines) – keep the live values for 30 s
   if (c && Date.now() - c.t < 30_000) return c
@@ -41,12 +41,14 @@ async function paperLive (s: ServerEntry): Promise<{ tps: number[] | null; mspt:
   let mspt: number | null = null
   let list: PlayerInfo[] | null = null
   let max: number | null = null
-  const t = await tryRcon(s, 'tps')
+  // tps/mspt are Paper commands (Paper, Purpur, Folia); vanilla and Fabric only answer "list"
+  const paper = software(s.type).paperclip
+  const t = paper ? await tryRcon(s, 'tps') : null
   if (t) {
     const m = /:\s*\*?([\d.]+),\s*\*?([\d.]+),\s*\*?([\d.]+)/.exec(t)
     if (m) tps = [Number(m[1]), Number(m[2]), Number(m[3])]
   }
-  const ms = await tryRcon(s, 'mspt')
+  const ms = paper ? await tryRcon(s, 'mspt') : null
   if (ms) {
     const m = /([\d.]+)\/[\d.]+\/[\d.]+/.exec(ms.split('\n').slice(1).join(' ') || ms)
     if (m) mspt = Number(m[1])
@@ -66,9 +68,14 @@ async function paperLive (s: ServerEntry): Promise<{ tps: number[] | null; mspt:
 
 const jarVersionCache = new Map<string, { key: string; version: string | null }>()
 
-/** Version from the jar itself (Paperclip: META-INF/versions.list + paper-api in libraries.list; Velocity: manifest). */
+/**
+ * Version from the jar itself – Paperclip (Paper, Purpur, Folia): META-INF/versions.list + the API build in
+ * libraries.list ("26.3-263"); vanilla bundler: versions.list ("26.3"); Fabric: the vanilla server.jar next to the
+ * launcher; Velocity: the manifest.
+ */
 function jarVersion (s: ServerEntry): string | null {
-  const jar = join(s.dir, readJvm(s.dir)?.jar || (s.type === 'velocity' ? 'velocity.jar' : 'paper.jar'))
+  const sw = software(s.type)
+  const jar = join(s.dir, s.type === 'fabric' ? 'server.jar' : readJvm(s.dir)?.jar || sw.jar)
   if (!existsSync(jar)) return null
   const st = statSync(jar)
   const key = `${st.size}-${st.mtimeMs}`
@@ -78,11 +85,11 @@ function jarVersion (s: ServerEntry): string | null {
   try {
     const want = ['META-INF/MANIFEST.MF', 'META-INF/versions.list', 'META-INF/libraries.list']
     const files = unzipSync(readFileSync(jar), { filter: f => want.includes(f.name) })
-    if (s.type === 'velocity') {
+    if (isProxyType(s.type)) {
       version = /Implementation-Version:\s*(\S+)/.exec(strFromU8(files['META-INF/MANIFEST.MF'] || new Uint8Array()))?.[1] || null
     } else {
       const mc = strFromU8(files['META-INF/versions.list'] || new Uint8Array()).split('\t')[1] || null
-      const api = /paper-api-([\d.]+)\.build\.(\d+)/.exec(strFromU8(files['META-INF/libraries.list'] || new Uint8Array()))
+      const api = sw.paperclip ? /(?:paper|purpur|folia)-api-([\d.]+)\.build\.(\d+)/.exec(strFromU8(files['META-INF/libraries.list'] || new Uint8Array())) : null
       version = api ? `${api[1]}-${api[2]}` : mc
     }
   } catch {}
@@ -91,7 +98,7 @@ function jarVersion (s: ServerEntry): string | null {
 }
 
 export function serverVersion (s: ServerEntry): string | null {
-  // the jar is the truth (logs rotate at midnight); Paper: "26.3-263", Velocity: "4.3.1"
+  // the jar is the truth (logs rotate at midnight); Paper/Purpur/Folia: "26.3-263", vanilla/Fabric: "26.3", Velocity: "4.3.1"
   return jarVersion(s)
 }
 
@@ -105,13 +112,13 @@ export async function serverStatus (s: ServerEntry): Promise<ServerStatus> {
   let tps: number[] | null = null
   let mspt: number | null = null
   const net = networkPlayers()
-  if (s.type === 'velocity') {
+  if (isProxyType(s.type)) {
     // players of the whole network, reported by the craftdeck bridge on this proxy
     if (running) players = net.filter(p => p.proxy === s.id).map(p => ({ name: p.name, uuid: p.uuid, server: p.service }))
     const vt = readVelocityToml(s)
     maxPlayers = vt ? Number(vt.get('show-max-players') || 0) || null : null
   } else if (ready) {
-    const live = await paperLive(s)
+    const live = await serverLive(s)
     tps = live.tps
     mspt = live.mspt
     maxPlayers = live.max
@@ -139,7 +146,7 @@ export async function serverStatus (s: ServerEntry): Promise<ServerStatus> {
     mspt,
     version: serverVersion(s),
     autostart: !!s.autostart,
-    rcon: s.type === 'paper' && rconInfo(s).enabled,
+    rcon: isGameServer(s) && rconInfo(s).enabled,
     pendingRestart: pendingRestart.has(s.id)
   }
 }
@@ -162,9 +169,9 @@ export async function sendConsole (s: ServerEntry, command: string): Promise<voi
   await tmuxSend(s.tmux, cmd)
 }
 
-/** Paper: RCON (returns the output), Velocity: console via tmux (output appears in the log). */
+/** Minecraft servers: RCON (returns the output), Velocity: console via tmux (output appears in the log). */
 export async function command (s: ServerEntry, cmd: string): Promise<string | null> {
-  if (s.type === 'paper' && rconInfo(s).enabled) return rcon(s, cmd)
+  if (isGameServer(s) && rconInfo(s).enabled) return rcon(s, cmd)
   await sendConsole(s, cmd)
   return null
 }
@@ -185,16 +192,16 @@ export async function warnAndWait (s: ServerEntry, job: Job, seconds: number, wh
   let left = seconds
   for (const m of marks) {
     if (m < left) { await sleep((left - m) * 1000); left = m }
-    if (s.type === 'paper') await tryRcon(s, `tellraw @a {"text":${JSON.stringify(msg(left))},"color":"gold"}`) ?? sendConsole(s, `say ${msg(left)}`).catch(() => {})
+    if (isGameServer(s)) await tryRcon(s, `tellraw @a {"text":${JSON.stringify(msg(left))},"color":"gold"}`) ?? sendConsole(s, `say ${msg(left)}`).catch(() => {})
     else await broadcastNetwork(msg(left)).catch(() => {})
   }
   await sleep(left * 1000)
 }
 
-/** Velocity has no broadcast command – send to every Paper server behind it. */
+/** Velocity has no broadcast command – send to every server behind it. */
 export async function broadcastNetwork (message: string): Promise<void> {
   for (const s of getConfig().servers) {
-    if (s.type === 'paper' && javaPid(s.dir)) {
+    if (behindProxy(s.type) && javaPid(s.dir)) {
       await tryRcon(s, `tellraw @a {"text":${JSON.stringify(oneLine(message, 500))},"color":"gold"}`)
     }
   }
@@ -213,7 +220,7 @@ export async function stopServer (s: ServerEntry, job: Job, opts: { warnSeconds?
   const warn = opts.warnSeconds ?? s.stopWarningSeconds ?? getConfig().network.defaultStopWarningSeconds
   await warnAndWait(s, job, warn, opts.reason || 'stop')
   jobLog(job, `Stopping ${s.name} (pid ${pid}) …`)
-  if (s.type === 'velocity') await sendConsole(s, 'shutdown')
+  if (isProxyType(s.type)) await sendConsole(s, 'shutdown')
   else if (rconInfo(s).enabled) { await tryRcon(s, 'stop') ; if (pidAlive(pid)) await sendConsole(s, 'stop').catch(() => {}) }
   else await sendConsole(s, 'stop')
   for (let i = 0; i < 240; i++) {
@@ -236,8 +243,8 @@ export async function startServer (s: ServerEntry, job: Job): Promise<void> {
   await applyPriority().catch(e => jobLog(job, 'priority: ' + e.message))
   for (let i = 0; i < 300; i++) {
     if (isListening(s.port) && javaPid(s.dir)) {
-      // Paper opens RCON a few seconds after the game port – wait for it, so commands work right away
-      if (s.type === 'paper') {
+      // Minecraft servers open RCON a few seconds after the game port – wait for it, so commands work right away
+      if (isGameServer(s)) {
         const r = rconInfo(s)
         for (let k = 0; r.enabled && k < 60 && !isListening(r.port); k++) await sleep(1000)
       }

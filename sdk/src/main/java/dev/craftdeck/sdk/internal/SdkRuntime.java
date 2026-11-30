@@ -367,9 +367,12 @@ public final class SdkRuntime implements Craftdeck {
                 if (!(o instanceof Map<?, ?> m0)) continue;
                 Map<String, Object> m = (Map<String, Object>) m0;
                 List<String> gs = m.get("groups") instanceof List<?> gl ? gl.stream().map(String::valueOf).toList() : List.of();
+                String type = str(m.get("type"));
+                // nodes before craftdeck 0.6 send no "proxied": then only Paper services were behind the proxy
+                boolean proxied = m.get("proxied") instanceof Boolean b ? b : "paper".equals(type);
                 ServiceInfo s = new ServiceInfo(str(m.get("name")), str(m.get("task")), gs, str(m.get("node")), str(m.get("host")),
-                        num(m.get("port")), str(m.get("type")), Boolean.TRUE.equals(m.get("dynamic")), str(m.get("state")),
-                        num(m.get("players")), num(m.get("maxPlayers")), Boolean.TRUE.equals(m.get("maintenance")));
+                        num(m.get("port")), type, Boolean.TRUE.equals(m.get("dynamic")), str(m.get("state")),
+                        num(m.get("players")), num(m.get("maxPlayers")), Boolean.TRUE.equals(m.get("maintenance")), proxied);
                 sv.put(s.name(), s);
             }
         }
@@ -473,6 +476,7 @@ public final class SdkRuntime implements Craftdeck {
                 m.put("name", s.name()); m.put("task", s.task()); m.put("groups", s.groups()); m.put("node", s.node());
                 m.put("host", s.host()); m.put("port", s.port()); m.put("type", s.type()); m.put("dynamic", s.dynamic());
                 m.put("state", s.state()); m.put("players", s.players()); m.put("maxPlayers", s.maxPlayers()); m.put("maintenance", s.maintenance());
+                m.put("proxied", s.proxied());
                 return m;
             }).toList());
             net.put("groups", groupInfos.values().stream().map(g -> Map.of("name", g.name(), "fallback", g.fallback(), "services", g.services(), "running", g.runningServices(), "players", g.players(), "maintenance", g.maintenance())).toList());

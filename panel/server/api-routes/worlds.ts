@@ -3,7 +3,7 @@
 export function registerWorldRoutes (): void {
   function paper (id: string): ServerEntry {
     const s = getServer(id)
-    if (s.type !== 'paper') throw createError({ statusCode: 400, statusMessage: 'Worlds exist on Paper servers' })
+    if (!isGameServer(s)) throw createError({ statusCode: 400, statusMessage: 'Worlds exist on Minecraft servers (not on the proxy)' })
     return s
   }
 

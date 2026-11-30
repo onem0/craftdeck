@@ -1,5 +1,6 @@
 // Network permissions with LuckPerms (like CloudNet's permission module, but LuckPerms does the work):
-// - craftdeck installs the official LuckPerms jar (Modrinth, sha512 verified) into every service of the cloud,
+// - craftdeck installs the official LuckPerms jar (Modrinth, sha512 verified) into every service of the cloud whose
+//   software takes it (Paper, Purpur, Folia: the Bukkit build; Velocity – not vanilla or Fabric, see software.ts),
 // - and gives every service the same LuckPerms configuration through environment variables in .craftdeck/env:
 //   shared SQL storage, messaging, and the server context = the service's main group (all lobby-N share "lobby").
 //   The database password stays in a mode-600 file in secrets/ that .craftdeck/env sources.
@@ -145,8 +146,10 @@ export async function prepareServerPlugins (s: ServerEntry, job: Job): Promise<v
   writeServiceEnv(s)
   const c = permissionsConfig()
   if (!c.enabled || !s.task) return
+  const platform = software(s.type).luckperms
+  if (!platform) { jobLog(job, `${software(s.type).label}: LuckPerms is not installed by craftdeck (no network permissions on ${s.name})`); return }
   try {
-    await installLuckPerms(s.dir, s.type === 'velocity' ? 'velocity' : 'paper', s.id, job)
+    await installLuckPerms(s.dir, platform, s.id, job)
   } catch (e: any) {
     jobLog(job, `LuckPerms not installed: ${e.message}`)
   }
@@ -157,8 +160,8 @@ export async function prepareServerPlugins (s: ServerEntry, job: Job): Promise<v
 
 export function permissionsStatus () {
   const c = permissionsConfig()
-  const services = getConfig().servers.filter(s => s.task || s.type === 'velocity').map((s) => {
-    const platform: BridgePlatform = s.type === 'velocity' ? 'velocity' : 'paper'
+  const services = getConfig().servers.filter(s => (s.task || isProxyType(s.type)) && software(s.type).luckperms).map((s) => {
+    const platform = software(s.type).luckperms!
     const jar = jarsIn(s.dir, platform).sort().pop() || null
     const want = c.luckperms[platform]?.file || null
     const live = serviceStatus(s.id)?.server?.luckperms as { version?: string; server?: string } | undefined
