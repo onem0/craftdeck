@@ -3,8 +3,9 @@
 import * as policy from '../../panel/server/utils/mcp-policy.ts'
 const {
   normalizePermissions, serverAllowed, targetAllowed, actionAllowed, commandAllowed, pathAllowed, folderVisible, maskCredentials, MCP_PERMISSIONS,
-  limitsViolation, mcpGrantsFromV1, mcpPermission, limitText
+  limitsViolation, mcpGrantsFromV1, mcpPermission, limitText, NULL_VALUE
 } = policy
+const N = NULL_VALUE // a reset (null) as limits see it
 // mcp-tokens.ts uses the policy through Nitro's auto-imports – provide them as globals for this test
 Object.assign(globalThis, policy)
 const { storedPermissions, grantsColumn } = await import('../../panel/server/utils/mcp-tokens.ts')
@@ -95,8 +96,13 @@ check('module settings: refused', [
   lim('module.settings', ms, { keys: ['bridge/maintenance.enabled=true'] }), lim('module.settings', ms, { keys: ['bridge/prices.apple=5'] }),
   lim('module.settings', ms, { keys: ['shop/stock=5'] }), lim('module.settings', ms, { keys: ['bridge/motd.line1=x', 'bridge/slots=5'] })
 ].map(x => x !== null), [true, true, true, true])
-check('module settings: "*=null" = only resets', [lim('module.settings', { keys: ['*=null'] }, { keys: ['shop/prices.apple=null', 'bridge/motd.line1=null'] }), lim('module.settings', { keys: ['*=null'] }, { keys: ['shop/prices.apple=5'] }) !== null], [null, true])
-check('module settings: only a reset', [lim('module.settings', { keys: ['motd.line1=null'] }, { keys: ['m/motd.line1=null'] }), lim('module.settings', { keys: ['motd.line1=null'] }, { keys: ['m/motd.line1=x'] }) !== null], [null, true])
+check('module settings: "*=null" = only resets', [lim('module.settings', { keys: ['*=null'] }, { keys: [`shop/prices.apple=${N}`, `bridge/motd.line1=${N}`] }), lim('module.settings', { keys: ['*=null'] }, { keys: ['shop/prices.apple=5'] }) !== null], [null, true])
+check('module settings: only a reset', [lim('module.settings', { keys: ['motd.line1=null'] }, { keys: [`m/motd.line1=${N}`] }), lim('module.settings', { keys: ['motd.line1=null'] }, { keys: ['m/motd.line1=x'] }) !== null], [null, true])
+// regressions: the key wildcard must not reach into the value, the text "null" is no reset
+check('a "*" in the key does not reach into the value', [lim('module.settings', { keys: ['motd.*=x'] }, { keys: ['bridge/motd.line1=y=x'] }) !== null, lim('module.settings', { keys: ['motd.*=x'] }, { keys: ['bridge/motd.line1=x'] }), lim('module.action', { params: ['a*=1'] }, { params: ['ab=c=1'] }) !== null, lim('world.gamerule', { changes: ['keep_*=true'] }, { changes: 'keep_inventory=x=true' }) !== null], [true, null, true, true])
+check('the text "null" is not a reset', [lim('module.settings', { keys: ['*=null'] }, { keys: ['bridge/motd.line1=null'] }) !== null, lim('module.settings', { keys: ['motd.line1=null'] }, { keys: ['m/motd.line1=null'] }) !== null, lim('module.action', { params: ['target=null'] }, { params: ['target=null'] }) !== null], [true, true, true])
+check('"=*" allows values and resets, "=n*" no reset', [lim('module.settings', { keys: ['motd.line1=*'] }, { keys: [`m/motd.line1=${N}`, 'm/motd.line1=text'] }), lim('module.settings', { keys: ['motd.line1=n*'] }, { keys: [`m/motd.line1=${N}`] }) !== null, lim('module.settings', { keys: ['motd.line1=n*'] }, { keys: ['m/motd.line1=null'] })], [null, true, null])
+check('a refused reset reads as such', lim('module.settings', { keys: ['motd.*=x'] }, { keys: [`m/motd.line1=${N}`] }), '"m/motd.line1=null (reset)" is not allowed – only these settings: motd.*=x')
 const sc = { scopes: ['network', 'group', 'task:Lob*', 'service:lobby-?'] }
 check('module settings: scopes with ids', [lim('module.settings', sc, { scopes: 'network' }), lim('module.settings', sc, { scopes: 'group:anything' }), lim('module.settings', sc, { scopes: 'task:Lobby' }), lim('module.settings', sc, { scopes: 'service:lobby-1' })], [null, null, null, null])
 check('module settings: other scopes refused', [lim('module.settings', sc, { scopes: 'task:Main' }), lim('module.settings', sc, { scopes: 'service:lobby-10' }), lim('module.settings', { scopes: ['task'] }, { scopes: 'network' })].map(x => x !== null), [true, true, true])
@@ -107,7 +113,7 @@ check('module actions: parameters and services', [
   lim('module.action', { params: ['amount=?'] }, { params: ['target=Steve'] }) !== null, lim('module.action', { params: ['amount=?'] }, { params: [] }),
   lim('module.action', { services: ['lobby-*'] }, { services: 'lobby-2' }), lim('module.action', { services: ['lobby-*'] }, { services: 'main' }) !== null
 ], [null, true, true, null, null, true])
-check('values as limits see them', [limitText('x'), limitText(5), limitText(false), limitText(null), limitText(['a', 1]), limitText({ x: 1 })], ['x', '5', 'false', 'null', '["a",1]', '{"x":1}'])
+check('values as limits see them', [limitText('x'), limitText(5), limitText(false), limitText(null), limitText(['a', 1]), limitText({ x: 1 }), limitText('null') === limitText(null)], ['x', '5', 'false', N, '["a",1]', '{"x":1}', false])
 check('messages and length', [lim('network.broadcast', { messages: ['[Event] *'], maxLength: 50 }, { messages: '[Event] Start!', maxLength: 14 }), lim('network.broadcast', { messages: ['[Event] *'] }, { messages: 'Free stuff' }) !== null, lim('network.broadcast', { maxLength: 5 }, { maxLength: 6 }) !== null], [null, true, true])
 check('log files and lines', [lim('server.logs', { files: ['latest.log'], maxLines: 200 }, { files: 'latest.log', maxLines: 100 }), lim('server.logs', { files: ['latest.log'] }, { files: '2026-11-30-1.log.gz' }) !== null, lim('server.logs', { maxLines: 200 }, { maxLines: 201 }) !== null], [null, true, true])
 check('console commands through limits', [lim('server.command', { commands: ['say *'] }, { commands: 'say hi' }), lim('server.command', { commands: ['say *'] }, { commands: 'op x' }) !== null], [null, true])
