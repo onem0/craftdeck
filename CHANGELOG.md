@@ -30,6 +30,11 @@ All notable changes to this project are documented here. The format follows [Kee
   own text but still sets the icon, version text, max players and hover.
 - Bridge settings `motd.variants` take the new fields; `if` keeps working as before.
 
+### Security
+- `/cloud exec` in game could reach API routes it does not allow: the CLI put ids into API paths as they were typed,
+  and a `..` (also `%2e`, `\`) led to another route – e.g. `server info ../settings`. The CLI now refuses ids that are
+  `.` or `..`; icon ids are checked (32 hex characters) in the CLI and in game.
+
 ### Updating
 - Icons, conditions and priorities need the new proxy bridge: replace it on the Updates page (*Bridge plugins*) or
   restart the proxy. Until then the Proxy page shows a hint and the texts work as before.

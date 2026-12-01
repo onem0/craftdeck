@@ -34,7 +34,16 @@ function token () {
 
 function die (msg, code = 1) { console.error('craftdeck: ' + msg); process.exit(code) }
 
+// Ids typed by a user – or by a player through /cloud exec – end up in paths, and fetch resolves "." and ".." segments
+// (also %2e, backslashes, tabs): such a path would reach another route, past what /cloud exec allows.
+const DOT_SEGMENT = /^(\.|%2e){1,2}$/i
+function checkPath (path) {
+  const p = String(path).replace(/[\t\n\r]/g, '').split(/[?#]/, 1)[0]
+  if (p.split(/[/\\]/).some(s => DOT_SEGMENT.test(s))) die(`invalid path ${p} – an id must not be "." or ".."`)
+}
+
 async function api (method, path, body, raw = false, soft = false) {
+  checkPath(path)
   let res
   try {
     res = await fetch(BASE + '/api/v1' + path, {
@@ -406,6 +415,7 @@ function tref (ref) {
 async function rawUpload (path, file) {
   const { createReadStream, statSync } = await import('node:fs')
   if (!existsSync(file)) die(`${file} not found`)
+  checkPath(path)
   let res
   try {
     res = await fetch(BASE + '/api/v1' + path, {
@@ -467,6 +477,7 @@ async function cloudCmd (c, r) {
         case 'world': return out(await rawUpload(`${tref(ref)}/upload?mode=world&path=${encodeURIComponent(flags.name || 'world')}`, need(rest[0], 'zip file')))
         case 'download': {
           const target = need(rest[0], 'output file')
+          checkPath(tref(ref))
           const res = await fetch(BASE + '/api/v1' + tref(ref) + '/download' + (flags.path ? '?path=' + encodeURIComponent(flags.path) : ''), { headers: { authorization: 'Bearer ' + token() } })
           if (!res.ok) die(`${res.status} ${await res.text()}`)
           writeFileSync(target, Buffer.from(await res.arrayBuffer()))
@@ -737,8 +748,9 @@ async function proxyCmd (c, r) {
     case 'icon': {
       const [sub, arg] = r
       if (sub === 'add' && arg) return out(await rawUpload(`/proxy/icons?${new URLSearchParams({ name: String(flags.name || basename(arg)) })}`, arg), x => console.log(`${x.existed ? 'already there' : 'uploaded'}: ${x.id} (${x.name}) – use it in motd.icons, e.g. craftdeck proxy set 'motd.icons=[{"icon":"${x.id}"}]'`))
-      if (sub === 'rename' && arg && r[2]) return out(await put(`/proxy/icons/${arg}`, { name: r.slice(2).join(' ') }), () => console.log('renamed'))
-      if ((sub === 'rm' || sub === 'delete') && arg) return out(await del(`/proxy/icons/${arg}`), () => console.log('deleted'))
+      const id = () => (/^[0-9a-f]{32}$/.test(arg) ? arg : die(`not an icon id: ${arg} – the ids are listed by craftdeck proxy icons`))
+      if (sub === 'rename' && arg && r[2]) return out(await put(`/proxy/icons/${id()}`, { name: r.slice(2).join(' ') }), () => console.log('renamed'))
+      if ((sub === 'rm' || sub === 'delete') && arg) return out(await del(`/proxy/icons/${id()}`), () => console.log('deleted'))
       return die('craftdeck proxy icon add <64x64.png> [--name N] | rename <id> <name> | rm <id>')
     }
     default: die('craftdeck proxy get|set key=value ...|placeholders|icons|icon add|rename|rm')

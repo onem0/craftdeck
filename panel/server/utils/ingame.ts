@@ -151,6 +151,7 @@ export function execDenied (argv: string[]): string | null {
     return `"${cmd} ${sub ?? ''}" is not available in game (docs/commands.md)`.replace(' "', '"')
   }
   if (cmd === 'proxy' && sub === 'icon' && sub2 === 'add') return '"proxy icon add" reads a file of the panel machine – upload icons in the panel'
+  if (cmd === 'proxy' && sub === 'icon' && !/^[0-9a-f]{32}$/.test(args[3] ?? '')) return 'an icon id is 32 hex characters (craftdeck proxy icons)'
   if (cmd === 'cloud' && sub && CLOUD_SUBS[sub]) {
     const ok = CLOUD_SUBS[sub]!
     if (sub2 !== undefined && !ok.includes(sub2)) return `"cloud ${sub} ${sub2}" is not available in game (docs/commands.md)`
