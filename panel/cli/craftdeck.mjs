@@ -34,8 +34,11 @@ function token () {
 
 function die (msg, code = 1) { console.error('craftdeck: ' + msg); process.exit(code) }
 
-// Ids typed by a user – or by a player through /cloud exec – end up in paths, and fetch resolves "." and ".." segments
-// (also %2e, backslashes, tabs): such a path would reach another route, past what /cloud exec allows.
+// Ids typed by a user – or by a player through /cloud exec – end up in API paths. Every value put into a path is
+// encoded with P`/servers/${id}/logs?tail=${n}` (one segment or query value each), so "/", "?", "#" in an id cannot
+// lead to another route or cut the path short. fetch still resolves "." and ".." segments (also %2e, backslashes,
+// tabs), so api() refuses paths with them – such a path would reach routes /cloud exec does not allow.
+const P = (parts, ...values) => parts.reduce((path, part, i) => path + part + (i < values.length ? encodeURIComponent(String(values[i])) : ''), '')
 const DOT_SEGMENT = /^(\.|%2e){1,2}$/i
 function checkPath (path) {
   const p = String(path).replace(/[\t\n\r]/g, '').split(/[?#]/, 1)[0]
@@ -86,7 +89,7 @@ async function job (j) {
   if (!j?.id || !j.state) return out(j)
   let seen = 0
   while (true) {
-    const s = await get(`/jobs/${j.id}`)
+    const s = await get(P`/jobs/${j.id}`)
     for (const l of s.log.slice(seen)) console.log(`  ${l.msg}`)
     seen = s.log.length
     if (s.state !== 'running') {
@@ -233,7 +236,7 @@ async function main () {
   switch (g) {
     case undefined: case 'help': case '-h': console.log(HELP); return
     case 'software': {
-      if (c) return out(await get(`/software/${encodeURIComponent(c)}/versions`), v => console.log(v.versions.join('\n')))
+      if (c) return out(await get(P`/software/${c}/versions`), v => console.log(v.versions.join('\n')))
       return out(await get('/software'), l => table(l.map(x => ({ type: x.id, name: x.label, kind: x.kind, proxy: x.kind === 'proxy' ? '-' : x.proxied ? 'behind proxy' : 'own server', bridge: x.bridge ? 'yes' : 'no', luckperms: x.luckperms ? 'yes' : 'no', addons: x.addons?.dir || '-', source: x.source })), ['type', 'name', 'kind', 'proxy', 'bridge', 'luckperms', 'addons', 'source']))
     }
     case 'status': {
@@ -251,9 +254,9 @@ async function main () {
     case 'player': {
       const [name, action, mode] = r
       need(c, 'server id'); need(name, 'player'); need(action, 'action')
-      return out((await post(`/servers/${c}/players/${name}/${action}`, { reason: flags.reason, mode })).output)
+      return out((await post(P`/servers/${c}/players/${name}/${action}`, { reason: flags.reason, mode })).output)
     }
-    case 'whitelist': return out((await post(`/servers/${need(c, 'server id')}/whitelist`, { enabled: r[0] === 'on' })).output)
+    case 'whitelist': return out((await post(P`/servers/${need(c, 'server id')}/whitelist`, { enabled: r[0] === 'on' })).output)
     case 'plugin': case 'plugins': return plugin(c, r)
     case 'world': return world(c, r)
     case 'cloud': return cloudCmd(c, r)
@@ -271,14 +274,14 @@ async function main () {
       for await (const chunk of res.body) process.stdout.write(dec.decode(chunk).replace(/^data: /gm, '').replace(/^event: .*\n/gm, ''))
       return
     }
-    case 'send': return out(await post(`/players/${need(c, 'player uuid')}/send`, { target: need(r[0], 'group:NAME or service:NAME') }))
+    case 'send': return out(await post(P`/players/${need(c, 'player uuid')}/send`, { target: need(r[0], 'group:NAME or service:NAME') }))
     case 'rules': return rules(c, r)
     case 'audit': {
       const rows = await get('/audit', { limit: flags.limit || 30, q: flags.q })
       return out(rows, rows => table(rows.reverse().map(x => ({ time: x.ts.replace('T', ' ').slice(0, 19), source: x.source, actor: x.actor, action: x.action, target: x.target || '', ok: x.ok ? 'ok' : 'FAIL', msg: (x.message || x.details || '').slice(0, 60) })), ['time', 'source', 'actor', 'action', 'target', 'ok', 'msg']))
     }
     case 'jobs': return out(await get('/jobs'), js => table(js.map(j => ({ id: j.id, title: j.title, target: j.target, state: j.state, started: j.started })), ['id', 'title', 'target', 'state', 'started']))
-    case 'job': return out(await get(`/jobs/${need(c, 'job id')}`))
+    case 'job': return out(await get(P`/jobs/${need(c, 'job id')}`))
     case 'settings': {
       if (!c || c === 'get') return out(await get('/settings'))
       if (c === 'set') return out(await put('/settings', kv(r)))
@@ -320,32 +323,32 @@ async function server (c, r) {
   const id = r[0]
   switch (c) {
     case 'list': return out(await get('/servers'), ss => table(ss.map(s => ({ id: s.id, name: s.name, type: s.type, role: s.role, state: s.running ? 'running' : 'stopped', port: s.port, tmux: s.tmux, autostart: s.autostart ? 'on' : 'off', dir: s.dir })), ['id', 'name', 'type', 'role', 'state', 'port', 'tmux', 'autostart', 'dir']))
-    case 'info': return out(await get(`/servers/${need(id, 'server id')}`))
-    case 'start': return job(await post(`/servers/${need(id, 'server id')}/start`))
-    case 'stop': case 'restart': return job(await post(`/servers/${need(id, 'server id')}/${c}`, flags.warn !== undefined ? { warnSeconds: Number(flags.warn) } : {}))
-    case 'cmd': { const o = await post(`/servers/${need(id, 'server id')}/command`, { command: need(r.slice(1).join(' '), 'command') }); return out(o.output ?? '(sent to the console)') }
-    case 'console': return out(await post(`/servers/${need(id, 'server id')}/command`, { command: need(r.slice(1).join(' '), 'command'), console: true }))
-    case 'logs': return out(await api('GET', `/servers/${need(id, 'server id')}/logs/${encodeURIComponent(flags.file || 'latest.log')}?tail=${flags.tail || 100}`, undefined, true))
-    case 'props': { const p = await get(`/servers/${need(id, 'server id')}/properties`); return out(r[1] ? p.values[r[1]] : p.values, v => typeof v === 'string' ? console.log(v) : Object.entries(v).forEach(([k, x]) => console.log(`${k}=${x}`))) }
-    case 'set-prop': return out(await put(`/servers/${need(id, 'server id')}/properties`, { changes: Object.fromEntries(Object.entries(kv(r.slice(1))).map(([k, v]) => [k, String(v)])) }))
+    case 'info': return out(await get(P`/servers/${need(id, 'server id')}`))
+    case 'start': return job(await post(P`/servers/${need(id, 'server id')}/start`))
+    case 'stop': case 'restart': return job(await post(P`/servers/${need(id, 'server id')}/${c}`, flags.warn !== undefined ? { warnSeconds: Number(flags.warn) } : {}))
+    case 'cmd': { const o = await post(P`/servers/${need(id, 'server id')}/command`, { command: need(r.slice(1).join(' '), 'command') }); return out(o.output ?? '(sent to the console)') }
+    case 'console': return out(await post(P`/servers/${need(id, 'server id')}/command`, { command: need(r.slice(1).join(' '), 'command'), console: true }))
+    case 'logs': return out(await api('GET', P`/servers/${need(id, 'server id')}/logs/${flags.file || 'latest.log'}?tail=${flags.tail || 100}`, undefined, true))
+    case 'props': { const p = await get(P`/servers/${need(id, 'server id')}/properties`); return out(r[1] ? p.values[r[1]] : p.values, v => typeof v === 'string' ? console.log(v) : Object.entries(v).forEach(([k, x]) => console.log(`${k}=${x}`))) }
+    case 'set-prop': return out(await put(P`/servers/${need(id, 'server id')}/properties`, { changes: Object.fromEntries(Object.entries(kv(r.slice(1))).map(([k, v]) => [k, String(v)])) }))
     case 'jvm': {
-      const s = await get(`/servers/${need(id, 'server id')}`)
+      const s = await get(P`/servers/${need(id, 'server id')}`)
       if (!flags.xmx && !flags.xms && !flags.flags) return out(s.jvm)
-      return out(await put(`/servers/${id}/jvm`, { xms: flags.xms ?? s.jvm?.xms, xmx: flags.xmx ?? s.jvm?.xmx, flags: flags.flags !== undefined ? String(flags.flags).split(/\s+/).filter(Boolean) : s.jvm?.flags || [] }))
+      return out(await put(P`/servers/${id}/jvm`, { xms: flags.xms ?? s.jvm?.xms, xmx: flags.xmx ?? s.jvm?.xmx, flags: flags.flags !== undefined ? String(flags.flags).split(/\s+/).filter(Boolean) : s.jvm?.flags || [] }))
     }
-    case 'priority': return out(await put(`/servers/${need(id, 'server id')}/priority`, { cpus: flags.cpus, weight: flags.weight !== undefined ? Number(flags.weight) : undefined, memoryLow: flags.memlow }))
-    case 'autostart': return out(await put(`/servers/${need(id, 'server id')}/settings`, { autostart: r[1] === 'on' }))
-    case 'update-check': return out(await get(`/servers/${need(id, 'server id')}/update`))
-    case 'update': return job(await post(`/servers/${need(id, 'server id')}/update`, flags.build ? { build: Number(flags.build) } : {}))
+    case 'priority': return out(await put(P`/servers/${need(id, 'server id')}/priority`, { cpus: flags.cpus, weight: flags.weight !== undefined ? Number(flags.weight) : undefined, memoryLow: flags.memlow }))
+    case 'autostart': return out(await put(P`/servers/${need(id, 'server id')}/settings`, { autostart: r[1] === 'on' }))
+    case 'update-check': return out(await get(P`/servers/${need(id, 'server id')}/update`))
+    case 'update': return job(await post(P`/servers/${need(id, 'server id')}/update`, flags.build ? { build: Number(flags.build) } : {}))
     case 'create': return job(await post('/servers', {
       id: need(flags.id, '--id'), name: need(flags.name, '--name'), type: flags.type && !String(flags.type).includes(':') ? flags.type : undefined, mcVersion: need(flags.version, '--version'), memory: flags.memory || '2G',
       port: flags.port ? Number(flags.port) : undefined, motd: flags.motd, maxPlayers: flags['max-players'] ? Number(flags['max-players']) : undefined,
       gamemode: flags.gamemode, difficulty: flags.difficulty, seed: flags.seed, levelType: flags['level-type'] || (String(flags.type || '').includes(':') ? flags.type : undefined), viewDistance: flags['view-distance'] ? Number(flags['view-distance']) : undefined,
       registerVelocity: !flags['no-velocity'], addToTry: !!flags.try, autostart: !!flags.autostart, eula: !!flags.eula
     }))
-    case 'remove': return job(await del(`/servers/${need(id, 'server id')}`, { confirm: flags.confirm }))
+    case 'remove': return job(await del(P`/servers/${need(id, 'server id')}`, { confirm: flags.confirm }))
     case 'register': return out(await post('/servers/register', { id: need(flags.id, '--id'), name: flags.name, type: need(flags.type, '--type paper|purpur|folia|fabric|vanilla|velocity'), role: flags.role, dir: need(flags.dir, '--dir'), tmux: flags.tmux, port: flags.port ? Number(flags.port) : undefined, velocityName: flags['velocity-name'] }))
-    case 'unregister': return out(await del(`/servers/${need(id, 'server id')}/registry`))
+    case 'unregister': return out(await del(P`/servers/${need(id, 'server id')}/registry`))
   }
   die('unknown server command – craftdeck help')
 }
@@ -353,12 +356,12 @@ async function server (c, r) {
 async function file (c, r) {
   const [id, path, local] = r
   switch (c) {
-    case 'list': return out(await get(`/servers/${need(id, 'server id')}/files`, { path: path || '' }), d => d.entries.forEach(e => console.log(`${e.type === 'dir' ? 'd' : '-'} ${String(e.size).padStart(10)}  ${e.path}`)))
-    case 'get': return out((await get(`/servers/${need(id, 'server id')}/file`, { path: need(path, 'path') })).content, v => process.stdout.write(v))
+    case 'list': return out(await get(P`/servers/${need(id, 'server id')}/files`, { path: path || '' }), d => d.entries.forEach(e => console.log(`${e.type === 'dir' ? 'd' : '-'} ${String(e.size).padStart(10)}  ${e.path}`)))
+    case 'get': return out((await get(P`/servers/${need(id, 'server id')}/file`, { path: need(path, 'path') })).content, v => process.stdout.write(v))
     case 'put': {
-      const cur = await get(`/servers/${need(id, 'server id')}/file`, { path: need(path, 'path') }).catch(() => null)
+      const cur = await get(P`/servers/${need(id, 'server id')}/file`, { path: need(path, 'path') }).catch(() => null)
       const content = readFileSync(need(local, 'local file') === '-' ? 0 : local, 'utf8')
-      return out(await put(`/servers/${id}/file`, { path, content, expectedMtime: cur?.mtime }))
+      return out(await put(P`/servers/${id}/file`, { path, content, expectedMtime: cur?.mtime }))
     }
   }
   die('unknown file command')
@@ -367,18 +370,18 @@ async function file (c, r) {
 async function plugin (c, r) {
   const id = r[0]
   switch (c) {
-    case 'list': case undefined: { const d = await get(`/servers/${need(id ?? c, 'server id')}/plugins`); return out(d, d => table(d.plugins.map(p => ({ name: p.meta?.name || '?', version: p.meta?.version || '', file: p.file, enabled: p.enabled ? 'yes' : 'no' })), ['name', 'version', 'file', 'enabled'])) }
-    case 'search': { const d = await get(`/servers/${need(id, 'server id')}/modrinth/search`, { q: r.slice(1).join(' ') }); return out(d, d => table(d.hits.map(h => ({ project: h.slug, title: h.title, downloads: h.downloads, author: h.author })), ['project', 'title', 'downloads', 'author'])) }
-    case 'install': return job(await post(`/servers/${need(id, 'server id')}/modrinth/install`, { project: need(r[1], 'project'), version: flags.version }))
-    case 'enable': case 'disable': return out(await post(`/servers/${need(id, 'server id')}/plugins/${encodeURIComponent(need(r[1], 'jar'))}/${c}`))
-    case 'remove': return out(await del(`/servers/${need(id, 'server id')}/plugins/${encodeURIComponent(need(r[1], 'jar'))}`))
-    case 'updates': return out(await get(`/servers/${need(id, 'server id')}/plugins-updates`), us => table(us.map(u => ({ name: u.name, file: u.file, current: u.current || '', latest: u.latest || '', update: u.updateAvailable ? 'YES' : '' })), ['name', 'file', 'current', 'latest', 'update']))
-    case 'update': return job(await post(`/servers/${need(id, 'server id')}/plugins/${encodeURIComponent(need(r[1], 'jar'))}/update`))
+    case 'list': case undefined: { const d = await get(P`/servers/${need(id ?? c, 'server id')}/plugins`); return out(d, d => table(d.plugins.map(p => ({ name: p.meta?.name || '?', version: p.meta?.version || '', file: p.file, enabled: p.enabled ? 'yes' : 'no' })), ['name', 'version', 'file', 'enabled'])) }
+    case 'search': { const d = await get(P`/servers/${need(id, 'server id')}/modrinth/search`, { q: r.slice(1).join(' ') }); return out(d, d => table(d.hits.map(h => ({ project: h.slug, title: h.title, downloads: h.downloads, author: h.author })), ['project', 'title', 'downloads', 'author'])) }
+    case 'install': return job(await post(P`/servers/${need(id, 'server id')}/modrinth/install`, { project: need(r[1], 'project'), version: flags.version }))
+    case 'enable': case 'disable': return out(await post(P`/servers/${need(id, 'server id')}/plugins/${need(r[1], 'jar')}/${c}`))
+    case 'remove': return out(await del(P`/servers/${need(id, 'server id')}/plugins/${need(r[1], 'jar')}`))
+    case 'updates': return out(await get(P`/servers/${need(id, 'server id')}/plugins-updates`), us => table(us.map(u => ({ name: u.name, file: u.file, current: u.current || '', latest: u.latest || '', update: u.updateAvailable ? 'YES' : '' })), ['name', 'file', 'current', 'latest', 'update']))
+    case 'update': return job(await post(P`/servers/${need(id, 'server id')}/plugins/${need(r[1], 'jar')}/update`))
     case 'upload': {
       const f = need(r[1], 'jar file')
       const fd = new FormData()
       fd.append('file', new Blob([readFileSync(f)]), basename(f))
-      return out(await api('POST', `/servers/${need(id, 'server id')}/plugins/upload`, fd))
+      return out(await api('POST', P`/servers/${need(id, 'server id')}/plugins/upload`, fd))
     }
   }
   if (c && !r.length) return plugin('list', [c])
@@ -389,15 +392,15 @@ async function world (c, r) {
   const id = need(r[0], 'server id')
   const dim = flags.dim || 'minecraft:overworld'
   switch (c) {
-    case 'info': return out(await get(`/servers/${id}/worlds`))
-    case 'gamerules': return out(await get(`/servers/${id}/worlds/gamerules`, { dim }))
-    case 'gamerule': return out((await put(`/servers/${id}/worlds/gamerule`, { dim, rule: need(r[1], 'rule'), value: need(r[2], 'value') })).output)
-    case 'border': return r[1] ? out((await put(`/servers/${id}/worlds/border`, { dim, size: Number(r[1]) })).output) : out(await get(`/servers/${id}/worlds/border`, { dim }))
-    case 'time': return out((await post(`/servers/${id}/worlds/time-weather`, { dim, time: need(r[1], 'time') })).output)
-    case 'weather': return out((await post(`/servers/${id}/worlds/time-weather`, { dim, weather: need(r[1], 'weather') })).output)
-    case 'new': return out(await post(`/servers/${id}/worlds/new`, { name: need(r[1], 'name'), seed: flags.seed, type: flags.type, generatorSettings: flags.generator, archiveOld: !!flags['archive-old'] }))
-    case 'switch': return out(await post(`/servers/${id}/worlds/switch`, { name: need(r[1], 'name') }))
-    case 'archive': return out(await post(`/servers/${id}/worlds/archive`, { name: need(r[1], 'name') }))
+    case 'info': return out(await get(P`/servers/${id}/worlds`))
+    case 'gamerules': return out(await get(P`/servers/${id}/worlds/gamerules`, { dim }))
+    case 'gamerule': return out((await put(P`/servers/${id}/worlds/gamerule`, { dim, rule: need(r[1], 'rule'), value: need(r[2], 'value') })).output)
+    case 'border': return r[1] ? out((await put(P`/servers/${id}/worlds/border`, { dim, size: Number(r[1]) })).output) : out(await get(P`/servers/${id}/worlds/border`, { dim }))
+    case 'time': return out((await post(P`/servers/${id}/worlds/time-weather`, { dim, time: need(r[1], 'time') })).output)
+    case 'weather': return out((await post(P`/servers/${id}/worlds/time-weather`, { dim, weather: need(r[1], 'weather') })).output)
+    case 'new': return out(await post(P`/servers/${id}/worlds/new`, { name: need(r[1], 'name'), seed: flags.seed, type: flags.type, generatorSettings: flags.generator, archiveOld: !!flags['archive-old'] }))
+    case 'switch': return out(await post(P`/servers/${id}/worlds/switch`, { name: need(r[1], 'name') }))
+    case 'archive': return out(await post(P`/servers/${id}/worlds/archive`, { name: need(r[1], 'name') }))
   }
   die('unknown world command')
 }
@@ -441,27 +444,27 @@ async function cloudCmd (c, r) {
       if (o.events.length) { console.log(''); for (const e of o.events.slice(-8)) console.log(`${new Date(e.t).toISOString().slice(11, 19)} ${e.level === 'warn' ? '!' : ' '} ${e.msg}`) }
     })
     case 'maintenance': return out(await put('/cloud/maintenance', { enabled: need(a, 'on|off') === 'on' }))
-    case 'node': if (a !== 'set') die('cloud node set <id> key=value ...'); return out(await put(`/cloud/nodes/${need(b, 'node id')}`, kv(rest)))
+    case 'node': if (a !== 'set') die('cloud node set <id> key=value ...'); return out(await put(P`/cloud/nodes/${need(b, 'node id')}`, kv(rest)))
     case 'group': switch (a) {
       case 'list': case undefined: return out(await get('/cloud/groups'), l => table(l.map(g => ({ group: g.name, templates: g.templates.join(' '), fallback: g.fallback, maintenance: g.maintenance, restart: g.restart ? JSON.stringify(g.restart) : '' })), ['group', 'templates', 'fallback', 'maintenance', 'restart']))
       case 'create': return out(await post('/cloud/groups', { name: need(b, 'name'), ...kv(rest) }))
-      case 'set': return out(await put(`/cloud/groups/${need(b, 'name')}`, kv(rest)))
-      case 'delete': return out(await del(`/cloud/groups/${need(b, 'name')}`))
+      case 'set': return out(await put(P`/cloud/groups/${need(b, 'name')}`, kv(rest)))
+      case 'delete': return out(await del(P`/cloud/groups/${need(b, 'name')}`))
     } break
     case 'task': switch (a) {
       case 'list': case undefined: return out(await get('/cloud/tasks'), l => table(l.map(t => ({ task: t.name, type: t.type, version: t.version, mode: t.static ? 'static' : 'dynamic', min: t.minServices, max: t.maxServices, memory: t.memory, templates: t.templates.join(' ') })), ['task', 'type', 'version', 'mode', 'min', 'max', 'memory', 'templates']))
-      case 'show': return out(await get(`/cloud/tasks/${need(b, 'name')}`))
+      case 'show': return out(await get(P`/cloud/tasks/${need(b, 'name')}`))
       case 'create': return out(await post('/cloud/tasks', { name: need(b, 'name'), ...kv(rest), eula: !!flags.eula }))
-      case 'set': return out(await put(`/cloud/tasks/${need(b, 'name')}`, kv(rest)))
-      case 'delete': return out(await del(`/cloud/tasks/${need(b, 'name')}`))
-      case 'launch': return job(await post(`/cloud/tasks/${need(b, 'name')}/launch`))
-      case 'stop-all': return job(await post(`/cloud/tasks/${need(b, 'name')}/stop-all`, { warnSeconds: flags.warn !== undefined ? Number(flags.warn) : undefined }))
+      case 'set': return out(await put(P`/cloud/tasks/${need(b, 'name')}`, kv(rest)))
+      case 'delete': return out(await del(P`/cloud/tasks/${need(b, 'name')}`))
+      case 'launch': return job(await post(P`/cloud/tasks/${need(b, 'name')}/launch`))
+      case 'stop-all': return job(await post(P`/cloud/tasks/${need(b, 'name')}/stop-all`, { warnSeconds: flags.warn !== undefined ? Number(flags.warn) : undefined }))
     } break
     case 'service': switch (a) {
       case 'list': case undefined: return out(await get('/cloud/services'), l => table(l.map(s => ({ service: s.id, task: s.task, state: s.state, desired: s.desired, port: s.port, players: s.players, dir: s.dir })), ['service', 'task', 'state', 'desired', 'port', 'players', 'dir']))
       case 'start': case 'stop': case 'restart': case 'delete':
-        return job(await post(`/cloud/services/${need(b, 'service id')}/${a}`, { warnSeconds: flags.warn !== undefined ? Number(flags.warn) : undefined }))
-      case 'copy': return job(await post(`/cloud/services/${need(b, 'service id')}/copy-to-template`, { template: need(rest[0], 'group/name'), includes: [].concat(flags.include || []), excludes: [].concat(flags.exclude || []) }))
+        return job(await post(P`/cloud/services/${need(b, 'service id')}/${a}`, { warnSeconds: flags.warn !== undefined ? Number(flags.warn) : undefined }))
+      case 'copy': return job(await post(P`/cloud/services/${need(b, 'service id')}/copy-to-template`, { template: need(rest[0], 'group/name'), includes: [].concat(flags.include || []), excludes: [].concat(flags.exclude || []) }))
     } break
     case 'template': {
       const ref = b
@@ -472,9 +475,9 @@ async function cloudCmd (c, r) {
         case 'ls': return out(await get(tref(ref) + '/files', { path: rest[0] || '' }), x => x.entries.forEach(e => console.log(`${e.type === 'dir' ? 'd' : '-'} ${String(e.size).padStart(10)}  ${e.path}`)))
         case 'cat': { const f = await get(tref(ref) + '/file', { path: need(rest[0], 'path') }); return JSON_OUT ? out(f) : process.stdout.write(f.content) }
         case 'put': { const content = readFileSync(need(rest[1], 'local file'), 'utf8'); return out(await put(tref(ref) + '/file', { path: need(rest[0], 'path'), content })) }
-        case 'upload': { const f = need(rest[0], 'local file'); return out(await rawUpload(`${tref(ref)}/upload?mode=file&path=${encodeURIComponent(flags.path || '')}&name=${encodeURIComponent(basename(f))}`, f)) }
-        case 'unzip': return out(await rawUpload(`${tref(ref)}/upload?mode=extract&path=${encodeURIComponent(flags.path || '')}`, need(rest[0], 'zip file')))
-        case 'world': return out(await rawUpload(`${tref(ref)}/upload?mode=world&path=${encodeURIComponent(flags.name || 'world')}`, need(rest[0], 'zip file')))
+        case 'upload': { const f = need(rest[0], 'local file'); return out(await rawUpload(tref(ref) + P`/upload?mode=file&path=${flags.path || ''}&name=${basename(f)}`, f)) }
+        case 'unzip': return out(await rawUpload(tref(ref) + P`/upload?mode=extract&path=${flags.path || ''}`, need(rest[0], 'zip file')))
+        case 'world': return out(await rawUpload(tref(ref) + P`/upload?mode=world&path=${flags.name || 'world'}`, need(rest[0], 'zip file')))
         case 'download': {
           const target = need(rest[0], 'output file')
           checkPath(tref(ref))
@@ -504,7 +507,7 @@ async function moduleCmd (c, r) {
   const [id, ...rest] = r
   switch (c) {
     case 'list': case undefined: return out(await get('/modules'), l => table(l.map(m => ({ module: m.id, name: m.name, settings: m.fields, actions: m.actions.join(' '), services: m.services.join(' '), online: m.online.join(' ') })), ['module', 'name', 'settings', 'actions', 'services', 'online']))
-    case 'show': return out(await get(`/modules/${need(id, 'module id')}`), m => {
+    case 'show': return out(await get(P`/modules/${need(id, 'module id')}`), m => {
       for (const sec of m.descriptor.schema.sections) {
         console.log(`[${sec.label.en || sec.id}]`)
         for (const f of sec.fields) console.log(`  ${f.key} (${f.type}) default ${JSON.stringify(f.default)} – ${f.label.en || ''}`)
@@ -514,11 +517,11 @@ async function moduleCmd (c, r) {
     })
     case 'providers': {
       const mid = need(id, 'module id')
-      if (!rest.length) return out(await get(`/modules/${mid}`), m => { console.log('providers: ' + (m.providers.join(' ') || '-')); if (m.refused.length) console.log('refused:   ' + m.refused.join(' ')) })
-      return out(await put(`/modules/${mid}/providers`, { providers: rest }))
+      if (!rest.length) return out(await get(P`/modules/${mid}`), m => { console.log('providers: ' + (m.providers.join(' ') || '-')); if (m.refused.length) console.log('refused:   ' + m.refused.join(' ')) })
+      return out(await put(P`/modules/${mid}/providers`, { providers: rest }))
     }
-    case 'forget': return out(await del(`/modules/${need(id, 'module id')}`, { settings: !!flags.settings }))
-    case 'status': return out(await get(`/modules/${need(id, 'module id')}/status`), st => {
+    case 'forget': return out(await del(P`/modules/${need(id, 'module id')}`, { settings: !!flags.settings }))
+    case 'status': return out(await get(P`/modules/${need(id, 'module id')}/status`), st => {
       for (const [svc, s] of Object.entries(st)) {
         console.log(`== ${svc}`)
         for (const [k, v] of Object.entries(s.values || {})) console.log(`  ${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`)
@@ -527,14 +530,14 @@ async function moduleCmd (c, r) {
     })
     case 'get': {
       const { scope, scopeId } = scopeOf()
-      const m = await get(`/modules/${need(id, 'module id')}`)
+      const m = await get(P`/modules/${need(id, 'module id')}`)
       return out(m.values[scope === 'network' ? 'network' : `${scope}:${scopeId}`] || {})
     }
-    case 'set': return out(await put(`/modules/${need(id, 'module id')}/settings`, { ...scopeOf(), values: kv(rest) }))
-    case 'unset': return out(await put(`/modules/${need(id, 'module id')}/settings`, { ...scopeOf(), values: Object.fromEntries(rest.map(k => [k, null])) }))
+    case 'set': return out(await put(P`/modules/${need(id, 'module id')}/settings`, { ...scopeOf(), values: kv(rest) }))
+    case 'unset': return out(await put(P`/modules/${need(id, 'module id')}/settings`, { ...scopeOf(), values: Object.fromEntries(rest.map(k => [k, null])) }))
     case 'action': {
       const [action, ...params] = rest
-      const res = await post(`/modules/${need(id, 'module id')}/actions/${need(action, 'action')}`, { params: kv(params), service: flags.service })
+      const res = await post(P`/modules/${need(id, 'module id')}/actions/${need(action, 'action')}`, { params: kv(params), service: flags.service })
       return out(res, l => l.forEach(x => console.log(`${x.ok ? 'OK  ' : 'FAIL'} ${x.service}: ${x.message}`)))
     }
   }
@@ -544,9 +547,9 @@ async function moduleCmd (c, r) {
 async function kvCmd (c, r) {
   const scope = need(r[0], 'scope (network|group|task|service)')
   switch (c) {
-    case 'get': return out(await get(`/kv/${scope}`, { id: flags.id }))
-    case 'set': { const v = kv(r.slice(1)); const [k] = Object.keys(v); return out(await put(`/kv/${scope}`, { id: flags.id, key: k, value: v[k] })) }
-    case 'unset': return out(await put(`/kv/${scope}`, { id: flags.id, key: need(r[1], 'key'), value: null }))
+    case 'get': return out(await get(P`/kv/${scope}`, { id: flags.id }))
+    case 'set': { const v = kv(r.slice(1)); const [k] = Object.keys(v); return out(await put(P`/kv/${scope}`, { id: flags.id, key: k, value: v[k] })) }
+    case 'unset': return out(await put(P`/kv/${scope}`, { id: flags.id, key: need(r[1], 'key'), value: null }))
   }
   die('kv get|set|unset')
 }
@@ -609,10 +612,10 @@ async function updateCmd (c, r) {
     case 'bridges': return out(await get('/updates/bridges'), l => table(l.map(b => ({ service: b.service, type: b.type, task: b.task || '', running: b.running ? 'yes' : 'no', players: b.players, jar: b.jar || '-', bridge: b.state + (b.onRestart ? ' (swap on restart)' : '') })), ['service', 'type', 'task', 'running', 'players', 'jar', 'bridge']))
     case 'bridge': {
       const mode = need(r[1], 'now|on-restart|cancel')
-      const res = await post(`/updates/bridges/${need(r[0], 'service id')}`, { mode, warnSeconds: flags.warn !== undefined ? Number(flags.warn) : undefined })
+      const res = await post(P`/updates/bridges/${need(r[0], 'service id')}`, { mode, warnSeconds: flags.warn !== undefined ? Number(flags.warn) : undefined })
       return mode === 'now' ? job(res) : out(res)
     }
-    case 'rolling': return job(await post(`/updates/rolling/${need(r[0], 'task')}`, flags.warn !== undefined ? { warnSeconds: Number(flags.warn) } : {}))
+    case 'rolling': return job(await post(P`/updates/rolling/${need(r[0], 'task')}`, flags.warn !== undefined ? { warnSeconds: Number(flags.warn) } : {}))
     default: die('craftdeck update status|check|apply|rollback|skip|channel|set|bridges|bridge|rolling')
   }
 }
@@ -687,7 +690,7 @@ async function permsCmd (c, r) {
       const [g, a, x, y] = r
       need(g, 'group')
       switch (a) {
-        case undefined: case 'info': return out(await get(`/permissions/groups/${encodeURIComponent(g)}`), d => { console.log(`${d.name} weight ${d.weight}${d.displayName ? ' (' + d.displayName + ')' : ''}`); table(d.nodes.map(n => ({ type: n.type, node: n.key, value: n.value, contexts: JSON.stringify(n.contexts), expiry: n.expiry ? new Date(n.expiry * 1000).toISOString() : '' })), ['type', 'node', 'value', 'contexts', 'expiry']) })
+        case undefined: case 'info': return out(await get(P`/permissions/groups/${g}`), d => { console.log(`${d.name} weight ${d.weight}${d.displayName ? ' (' + d.displayName + ')' : ''}`); table(d.nodes.map(n => ({ type: n.type, node: n.key, value: n.value, contexts: JSON.stringify(n.contexts), expiry: n.expiry ? new Date(n.expiry * 1000).toISOString() : '' })), ['type', 'node', 'value', 'contexts', 'expiry']) })
         case 'create': case 'delete': return apply({ op: `group.${a}`, group: g })
         case 'set': return apply({ op: 'group.node.set', group: g, node: need(x, 'node'), value: pval(y), ...nodeOpts() })
         case 'unset': return apply({ op: 'group.node.unset', group: g, node: need(x, 'node'), ...nodeOpts() })
@@ -705,7 +708,7 @@ async function permsCmd (c, r) {
       const [u, a, x, y] = r
       need(u, 'player')
       switch (a) {
-        case undefined: case 'info': return out(await get(`/permissions/users/${encodeURIComponent(u)}`), d => { console.log(`${d.name} (${d.uuid}) primary group ${d.primaryGroup}`); table(d.nodes.map(n => ({ type: n.type, node: n.key, value: n.value, contexts: JSON.stringify(n.contexts), expiry: n.expiry ? new Date(n.expiry * 1000).toISOString() : '' })), ['type', 'node', 'value', 'contexts', 'expiry']) })
+        case undefined: case 'info': return out(await get(P`/permissions/users/${u}`), d => { console.log(`${d.name} (${d.uuid}) primary group ${d.primaryGroup}`); table(d.nodes.map(n => ({ type: n.type, node: n.key, value: n.value, contexts: JSON.stringify(n.contexts), expiry: n.expiry ? new Date(n.expiry * 1000).toISOString() : '' })), ['type', 'node', 'value', 'contexts', 'expiry']) })
         case 'group': return apply({ op: `user.group.${need(x, 'add|remove')}`, user: u, group: need(y, 'group'), ...nodeOpts() })
         case 'set': return apply({ op: 'user.node.set', user: u, node: need(x, 'node'), value: pval(y), ...nodeOpts() })
         case 'unset': return apply({ op: 'user.node.unset', user: u, node: need(x, 'node'), ...nodeOpts() })
@@ -749,8 +752,8 @@ async function proxyCmd (c, r) {
       const [sub, arg] = r
       if (sub === 'add' && arg) return out(await rawUpload(`/proxy/icons?${new URLSearchParams({ name: String(flags.name || basename(arg)) })}`, arg), x => console.log(`${x.existed ? 'already there' : 'uploaded'}: ${x.id} (${x.name}) – use it in motd.icons, e.g. craftdeck proxy set 'motd.icons=[{"icon":"${x.id}"}]'`))
       const id = () => (/^[0-9a-f]{32}$/.test(arg) ? arg : die(`not an icon id: ${arg} – the ids are listed by craftdeck proxy icons`))
-      if (sub === 'rename' && arg && r[2]) return out(await put(`/proxy/icons/${id()}`, { name: r.slice(2).join(' ') }), () => console.log('renamed'))
-      if ((sub === 'rm' || sub === 'delete') && arg) return out(await del(`/proxy/icons/${id()}`), () => console.log('deleted'))
+      if (sub === 'rename' && arg && r[2]) return out(await put(P`/proxy/icons/${id()}`, { name: r.slice(2).join(' ') }), () => console.log('renamed'))
+      if ((sub === 'rm' || sub === 'delete') && arg) return out(await del(P`/proxy/icons/${id()}`), () => console.log('deleted'))
       return die('craftdeck proxy icon add <64x64.png> [--name N] | rename <id> <name> | rm <id>')
     }
     default: die('craftdeck proxy get|set key=value ...|placeholders|icons|icon add|rename|rm')
@@ -835,10 +838,10 @@ async function mcpCmd (c, r) {
           if (flags.enable) b.enabled = true
           if (flags.disable) b.enabled = false
           if (!Object.keys(b).length) die('nothing to change: --allow/--perms, --name, --expires, --enable, --disable')
-          return out(await put(`/mcp/tokens/${t.id}`, b), x => table([tokenRow(x)], ['name', 'id', 'state', 'expires', 'last used', 'permissions']))
+          return out(await put(P`/mcp/tokens/${t.id}`, b), x => table([tokenRow(x)], ['name', 'id', 'state', 'expires', 'last used', 'permissions']))
         }
-        case 'regenerate': { const t = await find(need(ref, 'token name or id')); return printSecret(await post(`/mcp/tokens/${t.id}/regenerate`), (await info()).endpoints) }
-        case 'delete': { const t = await find(need(ref, 'token name or id')); return out(await del(`/mcp/tokens/${t.id}`), () => console.log(`deleted ${t.name}`)) }
+        case 'regenerate': { const t = await find(need(ref, 'token name or id')); return printSecret(await post(P`/mcp/tokens/${t.id}/regenerate`), (await info()).endpoints) }
+        case 'delete': { const t = await find(need(ref, 'token name or id')); return out(await del(P`/mcp/tokens/${t.id}`), () => console.log(`deleted ${t.name}`)) }
       }
       die('craftdeck mcp token list|show|create|set|regenerate|delete')
     }
@@ -850,9 +853,9 @@ async function rules (c, r) {
   switch (c) {
     case 'list': case undefined: return out(await get('/automation'), d => table(d.rules.map(x => ({ id: x.id, name: x.name, enabled: x.enabled ? 'yes' : 'no', trigger: x.trigger.type === 'at' ? x.trigger.at : x.trigger.type === 'cron' ? 'cron ' + x.trigger.cron : `(${x.trigger.type} – unsupported)`, next: x.lastRun && x.trigger.type !== 'cron' ? '(done)' : x.nextRun || '-', last: x.lastRun || '-', missed: x.missed || '' })), ['id', 'name', 'enabled', 'trigger', 'next', 'last', 'missed']))
     case 'show': return out((await get('/automation')).rules.find(x => String(x.id) === r[0]) || die('unknown rule'))
-    case 'enable': case 'disable': return out(await post(`/automation/${need(r[0], 'rule id')}/${c}`))
-    case 'run': return job(await post(`/automation/${need(r[0], 'rule id')}/run`))
-    case 'delete': return out(await del(`/automation/${need(r[0], 'rule id')}`))
+    case 'enable': case 'disable': return out(await post(P`/automation/${need(r[0], 'rule id')}/${c}`))
+    case 'run': return job(await post(P`/automation/${need(r[0], 'rule id')}/run`))
+    case 'delete': return out(await del(P`/automation/${need(r[0], 'rule id')}`))
     case 'add': {
       const trigger = flags.at ? { type: 'at', at: new Date(flags.at).toISOString() } : flags.cron ? { type: 'cron', cron: flags.cron } : die('--at or --cron required')
       const actions = (flags.actions || []).map(a => JSON.parse(a))
