@@ -98,6 +98,11 @@ craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1
   api <GET|POST|PUT|DELETE> <path> [json]   raw API access, e.g. craftdeck api GET /servers/main
   routes                                    list all API routes
   version                                   running craftdeck version (id, commit) and this CLI's version
+  proxy get | set key=value ...             server list, tab list and maintenance texts (bridge settings, docs/proxy.md)
+  proxy placeholders                        placeholders usable in those texts
+  proxy icons                               server list icons (id, name, size, in use)
+  proxy icon add <file.png> [--name N]      upload a server list icon (64x64 PNG, at most 20 KB) – prints its id
+  proxy icon rename <id> <name> | rm <id>   rename or delete an icon (only when the settings do not use it)
   update status | check                     craftdeck updates: installed version, channel, available update, versions
   update apply [version]                    install + switch + restart ONLY the panel (release tag, commit or installed id)
   update rollback [version] | skip [version]   back to the previous/an installed version | do not offer a version

@@ -98,7 +98,7 @@ what runs on the machine, or change the program:
 | `server jvm`, `server create`, `server register`/`unregister`/`remove` | JVM flags and folders decide what runs on the machine; removing a server |
 | `cloud task/group create\|set` with `jvmFlags`, `env`, `envFiles`, `staticDir`, `staticServiceId`; `cloud node …` | the same: JVM flags, environment, folders |
 | `plugin install`/`upload`, `cloud template modrinth` | new plugin code runs on the machine |
-| `cloud template put/upload/unzip/world/download`, `plugin upload` | read or write files of the panel machine |
+| `cloud template put/upload/unzip/world/download`, `plugin upload`, `proxy icon add` | read or write files of the panel machine |
 | `perms password`/`storage`/`container` | database credentials |
 | `update` (except `status`, `check`, `bridges`) | installing or rolling back the program |
 | `kv` | raw storage of modules |

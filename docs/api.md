@@ -149,6 +149,7 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `POST` | `/api/v1/sdk/send` | SDK: send a player to group:NAME or service:NAME (body: uuid, target) |
 | `POST` | `/api/v1/sdk/setting` | SDK: change one module setting from the game (body: module, scope, key, value) |
 | `POST` | `/api/v1/sdk/admin` | SDK (proxy services only): an in-game admin action of /cloud (body: actor {kind: player\|console, name}, op request {method, path, query, body} \| exec {args[]} \| audit {action, target, ok, message}, command) – recorded in the audit log; see [commands.md](commands.md) |
+| `POST` | `/api/v1/sdk/icons` | SDK (proxy services only): server list icons by id (body: ids[], at most 100) – returns {icons: {id: base64 PNG}} |
 | `POST` | `/api/v1/sdk/bye` | SDK: the service shuts down |
 | `GET` | `/api/v1/modules` | Modules reported by connected services (settings, actions, status) |
 | `GET` | `/api/v1/modules/:id` | A module: descriptor (schema, actions), stored values per scope, status per service |
@@ -163,6 +164,11 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `GET` | `/api/v1/cloud/network` | Network view: services, groups, players (as the SDK sees it) |
 | `GET` | `/api/v1/events` | Recent network events (query: since) – or a live stream with ?stream=1 (server-sent events) |
 | `POST` | `/api/v1/players/:uuid/send` | Send a player to group:NAME or service:NAME (body: target) |
+| `GET` | `/api/v1/proxy/placeholders` | Placeholders for server list, tab list and maintenance texts: built-in ones and the ones plugins report |
+| `GET` | `/api/v1/proxy/icons` | Server list icons (id, name, bytes, created, used by the stored settings, data = base64 PNG); icons nothing uses are removed after a day |
+| `PUT` | `/api/v1/proxy/icons` | Upload a server list icon: raw body, a 64×64 PNG of at most 20 KB (the panel scales other images before); query name – returns its id for motd.icons, motd.variants[].icon and maintenance.icon |
+| `PUT` | `/api/v1/proxy/icons/:id` | Rename a server list icon (body: name) |
+| `DELETE` | `/api/v1/proxy/icons/:id` | Delete a server list icon (refused while a stored setting uses it) |
 | `GET` | `/api/v1/system/version` | Running craftdeck version (id, commit) and whether its startup went through – used as health check |
 | `GET` | `/api/v1/updates` | Update status: installed version, channel, available update (notes / commits), installed versions, bridges |
 | `POST` | `/api/v1/updates/check` | Check the update channel now |

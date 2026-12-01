@@ -31,7 +31,7 @@ reload.
 | console, logs, files, plugins (Modrinth), worlds, automation, audit log | permissions integration, MOTD / tab list |
 | REST API, event stream, key-value store, channels | anything that uses the network state |
 | bridge for Velocity + Paper (registration, fallback, `/hub`, player tracking) | |
-| proxy: maintenance with bypass, server list variants, tab list, placeholders | |
+| proxy: maintenance with bypass, server list texts and icons with conditions (days, times, dates, players, address, client version) and priorities, tab list, placeholders | |
 | permissions: LuckPerms on every service, same storage, panel/CLI/API | |
 | SDK: settings schemas, actions, status, kv, events, placeholders, connect guards | |
 
@@ -129,7 +129,7 @@ See [docs/updates.md](docs/updates.md).
 - [Quickstart](docs/quickstart.md) – a network from scratch, or adopt existing servers
 - [Plugin SDK](docs/sdk.md) – settings API, actions, status, kv, events, connect guards
 - [Permissions](docs/permissions.md) – LuckPerms on every service, storage, groups/players/nodes, check across services
-- [Proxy](docs/proxy.md) – server list variants, tab list, maintenance, placeholders
+- [Proxy](docs/proxy.md) – server list texts and icons with conditions, tab list, maintenance, placeholders
 - [MCP server](docs/mcp.md) – tokens with per-tool permissions for AI assistants, limits, connecting clients
 - [In-game commands](docs/commands.md) – `/cloud`: sub commands, permissions, exec allowlist, security
 - [Updates](docs/updates.md) – channels, what happens on an update, rollback, bridges, program vs. network folder
