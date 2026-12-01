@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.4] – 2026-12-01
+
+### Security
+- `/cloud exec` in game could still reach routes it does not allow through ids with `/`, `?` or `#`: the CLI put ids
+  into API paths as they were typed, so e.g. `server logs main/properties?` reached the route of `server props` (the
+  `server.properties` with the RCON password), which is not allowed in game. The CLI now encodes every value it puts
+  into an API path or query – an id is always one segment.
+
 ## [0.8.3] – 2026-12-01
 
 ### Added
