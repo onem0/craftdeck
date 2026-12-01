@@ -11,7 +11,9 @@ const cases: [string[], boolean][] = [
   [['api', 'GET', '/settings'], false], [['file', 'get', 'main', 'server.properties'], false], [['server', 'props', 'main'], false],
   [['cloud', 'service', 'restart', 'lobby-1', '--actor', 'x'], false], [['--json', 'cloud', 'status'], true], [['perms', 'user', 'Bob', 'group', 'add', 'mod'], true],
   [['perms', 'storage', 'address=x'], false], [['setup'], false], [['settings', 'get'], false], [['kv', 'network'], false], [['token', 'rotate'], false],
-  [['mcp', 'token', 'create', 'x', '--allow', 'server.command'], false], [['mcp', 'on'], false], [['server', 'remove', 'main'], false], [['plugin', 'install', 'main', 'x'], false], [['cloud', 'task', 'create', 'T', 'staticDir=/home'], false]
+  [['mcp', 'token', 'create', 'x', '--allow', 'server.command'], false], [['mcp', 'on'], false], [['server', 'remove', 'main'], false], [['plugin', 'install', 'main', 'x'], false], [['cloud', 'task', 'create', 'T', 'staticDir=/home'], false],
+  [['proxy', 'icon', 'add', '/etc/shadow'], false], [['proxy', 'icon', 'add', 'x.png', '--name', 'x'], false], [['proxy', 'icons'], true],
+  [['proxy', 'icon', 'rm', '0123456789abcdef0123456789abcdef'], true], [['proxy', 'set', 'motd.enabled=true'], true], [['proxy'], true]
 ]
 let bad = 0
 for (const [a, ok] of cases) {
