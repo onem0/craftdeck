@@ -115,6 +115,13 @@ export function registerSdkRoutes (): void {
     throw createError({ statusCode: 400, statusMessage: 'op: request|exec|audit' })
   })
 
+  route('POST', '/sdk/icons', 'SDK (proxy services only): server list icons by id (body: ids[], at most 100) – returns {icons: {id: base64 PNG}}', async (event) => {
+    const s = sdkService(event)
+    if (!isProxyType(s.type)) throw createError({ statusCode: 403, statusMessage: 'only a proxy shows server list icons' })
+    const ids = (await body<{ ids?: unknown[] }>(event)).ids
+    return { icons: iconData(Array.isArray(ids) ? ids : []) }
+  })
+
   route('POST', '/sdk/bye', 'SDK: the service shuts down', (event) => {
     sdkService(event)
     return { ok: true }

@@ -205,6 +205,9 @@ const HELP = `craftdeck – manage the Minecraft network (panel CLI, talks to ${
   perms tracks | track <t> [create|delete|append <g>|remove <g>]
   proxy get | set key=value ...             server list, tab list and maintenance texts (bridge settings, docs/proxy.md)
   proxy placeholders                        placeholders usable in those texts
+  proxy icons                               server list icons (id, name, size, in use)
+  proxy icon add <file.png> [--name N]      upload a server list icon (64x64 PNG, at most 20 KB) – prints its id
+  proxy icon rename <id> <name> | rm <id>   rename or delete an icon (only when the settings do not use it)
   update status | check                     craftdeck updates: installed version, channel, available update, versions
   update apply [version]                    install + switch + restart ONLY the panel (release tag, commit or installed id)
   update rollback [version] | skip [version]   back to the previous/an installed version | do not offer a version
@@ -730,7 +733,15 @@ async function proxyCmd (c, r) {
     })
     case 'set': return out(await put('/modules/bridge/settings', { scope: 'network', scopeId: '', values: kv(r) }), () => console.log('saved – the proxy applies it now'))
     case 'placeholders': return out(await get('/proxy/placeholders'), p => { console.log('built-in: ' + p.builtin.map(x => `{${x}}`).join(' ')); for (const [k, v] of Object.entries(p.network)) console.log(`{${k}} = ${v}`) })
-    default: die('craftdeck proxy get|set key=value ...|placeholders')
+    case 'icons': return out(await get('/proxy/icons'), l => table(l.map(i => ({ id: i.id, name: i.name, size: `${(i.bytes / 1024).toFixed(1)} KB`, used: i.used ? 'yes' : 'no', uploaded: i.created.slice(0, 16).replace('T', ' ') })), ['id', 'name', 'size', 'used', 'uploaded']))
+    case 'icon': {
+      const [sub, arg] = r
+      if (sub === 'add' && arg) return out(await rawUpload(`/proxy/icons?${new URLSearchParams({ name: String(flags.name || basename(arg)) })}`, arg), x => console.log(`${x.existed ? 'already there' : 'uploaded'}: ${x.id} (${x.name}) – use it in motd.icons, e.g. craftdeck proxy set 'motd.icons=[{"icon":"${x.id}"}]'`))
+      if (sub === 'rename' && arg && r[2]) return out(await put(`/proxy/icons/${arg}`, { name: r.slice(2).join(' ') }), () => console.log('renamed'))
+      if ((sub === 'rm' || sub === 'delete') && arg) return out(await del(`/proxy/icons/${arg}`), () => console.log('deleted'))
+      return die('craftdeck proxy icon add <64x64.png> [--name N] | rename <id> <name> | rm <id>')
+    }
+    default: die('craftdeck proxy get|set key=value ...|placeholders|icons|icon add|rename|rm')
   }
 }
 

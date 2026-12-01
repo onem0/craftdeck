@@ -57,8 +57,8 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
  *   <li>fallback groups with load balancing: first join and kicks go to the fallback service with the fewest players</li>
  *   <li>/hub, sending players (SDK, backend plugins), player tracking for the node</li>
  *   <li>{@link ConnectGuard}s: other plugins may deny connections (gates, …)</li>
- *   <li>maintenance (network, group, task) with bypass, server list (MOTD variants, hover, version text) and tab list
- *       (animated header/footer) with {placeholders} – see {@link ProxyFeatures}</li>
+ *   <li>maintenance (network, group, task) with bypass and tab list (animated header/footer) with {placeholders} –
+ *       see {@link ProxyFeatures}; server list texts and icons with conditions – see {@link ServerList}</li>
  *   <li>permissions of the whole network through LuckPerms on the proxy (if installed) – see {@link Permissions}</li>
  * </ul>
  */
@@ -78,6 +78,7 @@ public final class VelocityBridge implements Platform {
     private Module module;
     private volatile Settings settings = new Settings(Map.of());
     private ProxyFeatures features;
+    private ServerList serverList;
     private CloudCommand cloudCommand;
     private boolean luckperms;
 
@@ -133,12 +134,18 @@ public final class VelocityBridge implements Platform {
                 .minimessage("maintenance.motd-line1", "<red><bold>Maintenance</bold></red>", "Server list, line 1 (during maintenance)")
                 .minimessage("maintenance.motd-line2", "<gray>We are back soon.</gray>", "Server list, line 2 (during maintenance)")
                 .string("maintenance.version-text", "<red>Maintenance</red>", "Version text during maintenance (shown instead of the player count; empty = unchanged)")
+                .string("maintenance.icon", "", "Server list icon during maintenance (id of an uploaded icon; empty = the usual icon)")
                 .section("motd", "Server list (MOTD)")
-                .bool("motd.enabled", false, "Set the server list text")
+                .description("Texts and icons, each with conditions (days, time, dates, players online, address, client version, placeholders) and a priority: the entries that hold with the highest priority take turns. Panel: Proxy → Server list.")
+                .bool("motd.enabled", false, "Set the server list (texts and icons)")
                 .json("motd.variants", List.of(Map.of("line1", "<gradient:#7bd3ff:#b18cff><bold>A craftdeck network</bold></gradient>", "line2", "<gray>{online} players online</gray>")),
-                        "Variants: [{\"line1\", \"line2\", \"if\": placeholder (optional, \"!name\" = not)}]")
-                .enumeration("motd.mode", "rotate", List.of("rotate", "random"), "Change the variant (rotate: every few seconds, random: on every ping)")
-                .integer("motd.rotate-seconds", 10, "Seconds per variant (rotate)").min(1)
+                        "Texts: [{\"line1\", \"line2\", \"name\", \"version\", \"hover\": [...], \"icon\": id, \"priority\", \"enabled\", conditions: \"days\": [\"sat\", \"sun\"], \"time\": \"18:00-23:00\", \"from\"/\"until\": \"12-24\" or \"2026-12-24 18:00\", \"minOnline\", \"maxOnline\", \"hosts\": [\"*.example.net\"], \"minVersion\", \"maxVersion\", \"if\": \"name\" | \"!name\" | \"name=value\" | \"name>5\" (&& joins)}]")
+                .enumeration("motd.mode", "rotate", List.of("rotate", "sequence", "random"), "Change the text (rotate: every few seconds, sequence: the next one on every refresh of a player, random: on every ping)")
+                .integer("motd.rotate-seconds", 10, "Seconds per text (rotate)").min(1)
+                .json("motd.icons", List.of(), "Icons: [{\"icon\": id (uploaded in the panel), \"name\", \"priority\", \"enabled\", conditions like the texts}]")
+                .enumeration("motd.icon-mode", "rotate", List.of("rotate", "sequence", "random"), "Change the icon (rotate, sequence, random)")
+                .integer("motd.icon-seconds", 10, "Seconds per icon (rotate)").min(1)
+                .timezone("motd.timezone", "", "Time zone of the conditions and of {date}/{time} (empty = the proxy's)")
                 .string("motd.version-text", "", "Version text (shown to clients with another version; empty = unchanged)")
                 .integer("motd.max-players", 0, "Shown max players (0 = unchanged)").min(0)
                 .bool("motd.hover", false, "Player list on hover")
@@ -154,11 +161,15 @@ public final class VelocityBridge implements Platform {
                     settings = s;
                     registerHubCommands();
                     if (features != null) features.apply();
+                    if (serverList != null) serverList.apply();
                     if (cloudCommand != null) cloudCommand.register();
                 });
         settings = module.settings();
         features = new ProxyFeatures(this, proxy);
         proxy.getEventManager().register(this, features);
+        serverList = new ServerList(this, proxy, features, runtime, dataDir);
+        proxy.getEventManager().register(this, serverList);
+        serverList.apply();
         CraftdeckProxy.addGuard((player, server, group, initial) -> features.guard(player, server));
         features.apply();
         luckperms = proxy.getPluginManager().isLoaded("luckperms");
@@ -172,7 +183,7 @@ public final class VelocityBridge implements Platform {
                 String n = rs.getServerInfo().getName();
                 rows.add(List.of(n, groupOf(n), registered.contains(n) ? "dynamic" : "static", rs.getPlayersConnected().size()));
             }
-            return Module.Status.of("players", proxy.getPlayerCount(), "registered services", registered.size())
+            return Module.Status.of("players", proxy.getPlayerCount(), "registered services", registered.size(), "time zone", features.zone().getId())
                     .table("Servers", List.of("server", "group", "kind", "players"), rows);
         });
         cloudCommand = new CloudCommand(this, proxy, runtime, dataDir);

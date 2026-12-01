@@ -117,8 +117,8 @@ const CLI_ALIASES: Record<string, string> = { plugins: 'plugin', modules: 'modul
  * (docs/commands.md): password, token, mcp (tokens), settings, panel-restart, api (raw access would bypass this list), setup,
  * file (server files hold secrets, e.g. the RCON password), kv; server props|set-prop (RCON password), jvm (JVM flags
  * run code on the machine), create|register|unregister|remove; plugin install|upload and cloud template modrinth
- * (new plugin code); cloud node (folders, addresses); cloud template put|upload|unzip|world|download (files of the
- * panel machine); perms password|storage|container (database credentials); update apply|rollback|channel|set|… .
+ * (new plugin code); cloud node (folders, addresses); cloud template put|upload|unzip|world|download and proxy icon add
+ * (files of the panel machine); perms password|storage|container (database credentials); update apply|rollback|channel|set|… .
  */
 export const EXEC_ALLOW: Record<string, '*' | string[]> = {
   help: '*', status: '*', version: '*', routes: '*', network: '*', events: '*', audit: '*', jobs: '*', job: '*', send: '*',
@@ -150,6 +150,7 @@ export function execDenied (argv: string[]): string | null {
   if (allowed !== '*' && !(sub === undefined ? ['status', 'list', 'help'].some(x => allowed.includes(x)) : allowed.includes(sub))) {
     return `"${cmd} ${sub ?? ''}" is not available in game (docs/commands.md)`.replace(' "', '"')
   }
+  if (cmd === 'proxy' && sub === 'icon' && sub2 === 'add') return '"proxy icon add" reads a file of the panel machine – upload icons in the panel'
   if (cmd === 'cloud' && sub && CLOUD_SUBS[sub]) {
     const ok = CLOUD_SUBS[sub]!
     if (sub2 !== undefined && !ok.includes(sub2)) return `"cloud ${sub} ${sub2}" is not available in game (docs/commands.md)`

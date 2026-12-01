@@ -74,7 +74,9 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
       try { v1 = JSON.parse(r.permissions) } catch {}
       upd.run(grantsColumn(mcpGrantsFromV1(v1), r.updated), '{}', r.id)
     }
-  }
+  },
+  // server list icons of the proxy (64×64 PNG), referenced by id from the bridge settings (see icons.ts)
+  `CREATE TABLE IF NOT EXISTS proxy_icons (id TEXT PRIMARY KEY, name TEXT NOT NULL, png BLOB NOT NULL, created TEXT NOT NULL);`
 ]
 
 export function useDb (): DatabaseSync {

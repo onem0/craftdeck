@@ -644,6 +644,24 @@ public final class SdkRuntime implements Craftdeck {
         }, adminExec);
     }
 
+    /**
+     * Internal (proxy bridge): server list icons by id (POST /sdk/icons) – id -> base64 PNG. Ids the node does not
+     * know are left out; completes with an empty map when the node is not reachable.
+     */
+    public CompletableFuture<Map<String, String>> icons(List<String> ids) {
+        if (!configured() || ids.isEmpty()) return CompletableFuture.completedFuture(Map.of());
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                Map<String, Object> r = post("/sdk/icons", Map.of("ids", ids), 10);
+                Map<String, String> out = new LinkedHashMap<>();
+                if (r.get("icons") instanceof Map<?, ?> m) for (Map.Entry<?, ?> e : m.entrySet()) out.put(String.valueOf(e.getKey()), String.valueOf(e.getValue()));
+                return out;
+            } catch (Exception e) {
+                return Map.<String, String>of();
+            }
+        }, adminExec);
+    }
+
     /** Reports an event of this platform to the node (e.g. player joins on the proxy). */
     public void report(String type, Map<String, Object> data) {
         if (!connected) return;
