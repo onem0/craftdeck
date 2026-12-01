@@ -2,6 +2,38 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.3] – 2026-12-01
+
+### Added
+- **Server list icons:** upload pictures on the Proxy page (PNG, JPEG, GIF, WebP, SVG … – scaled to 64×64 in the
+  browser, small pixel art stays sharp; drag and drop works) or with `craftdeck proxy icon add <64x64.png>`. Several
+  icons take turns like the texts. A text can bring its own icon, and network maintenance can have its own icon.
+  The proxy fetches the icons once and keeps them on disk, so they also work while the panel is down.
+- **Conditions for every server list text and icon:** days of the week, time of day (also past midnight), dates
+  (every year, also across new year, or once with a time – e.g. a launch at 18:00), players online (min/max), the
+  address the player uses (`*.example.net`), the client version (min/max) and placeholder conditions with
+  comparisons (`state=running`, `count>5`, `a && b`). Entries can be switched off without deleting them.
+- **Priorities:** of the entries that hold, only those with the highest priority are shown – holiday texts pause
+  the usual ones; a negative priority is a fallback.
+- **Ways to take turns,** for texts and icons each: every few seconds (the same for everybody), the next one on every
+  refresh of a player, or random.
+- Per text: its own version text and hover lines.
+- **Time zone** of the server list (`motd.timezone`; also used by `{date}` and `{time}`).
+- **Preview with a simulation** on the Proxy page: choose a date and time, players online, address, client version or
+  maintenance and see the text and icon the proxy would show; every entry has a badge (shown, takes turns,
+  outranked, not now – and why, switched off, written wrongly). Wrongly written conditions are marked and not saved.
+- API: `GET/PUT /api/v1/proxy/icons`, `PUT/DELETE /api/v1/proxy/icons/:id`, `POST /api/v1/sdk/icons` (proxies).
+  CLI: `craftdeck proxy icons`, `proxy icon add|rename|rm`.
+
+### Changed
+- The server list setting `motd.enabled` now covers texts and icons. When no text holds, the proxy keeps Velocity's
+  own text but still sets the icon, version text, max players and hover.
+- Bridge settings `motd.variants` take the new fields; `if` keeps working as before.
+
+### Updating
+- Icons, conditions and priorities need the new proxy bridge: replace it on the Updates page (*Bridge plugins*) or
+  restart the proxy. Until then the Proxy page shows a hint and the texts work as before.
+
 ## [0.8.2] – 2026-12-01
 
 ### Changed
