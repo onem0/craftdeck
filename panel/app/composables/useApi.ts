@@ -6,7 +6,7 @@ function csrf (): string {
   return m ? decodeURIComponent(m[1]!) : ''
 }
 
-export interface JobInfo { id: string; title: string; state: 'running' | 'done' | 'failed'; log: { ts: string; msg: string }[]; error?: string; result?: unknown }
+export interface JobInfo { id: string; title: string; state: 'running' | 'done' | 'failed'; log: { ts: string; msg: string }[]; error?: string; result?: unknown; stopSentAt?: string }
 
 export function useApi () {
   const toast = useToast()
@@ -56,13 +56,14 @@ export function useApi () {
     })
   }
 
-  /** Waits for a background job; calls onLog with new lines. */
-  async function waitJob (job: JobInfo, onLog?: (lines: string[]) => void): Promise<JobInfo> {
+  /** Waits for a background job; calls onLog with new lines and onUpdate with every state of the job. */
+  async function waitJob (job: JobInfo, onLog?: (lines: string[]) => void, onUpdate?: (job: JobInfo) => void): Promise<JobInfo> {
     let seen = 0
     let j = job
     while (true) {
       j = await get<JobInfo>(`/jobs/${job.id}`)
       if (onLog && j.log.length > seen) { onLog(j.log.slice(seen).map(l => l.msg)); seen = j.log.length }
+      onUpdate?.(j)
       if (j.state !== 'running') break
       await new Promise(r => setTimeout(r, 1000))
     }

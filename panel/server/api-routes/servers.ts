@@ -22,6 +22,13 @@ export function registerServerRoutes (): void {
     return startJob('server.stop', s.id, actorOf(event), job => stopServer(s, job, { warnSeconds: b.warnSeconds }))
   })
 
+  route('POST', '/servers/:id/kill', 'Force stop: kills the process at once (SIGKILL) – for a server that does not react to stop; unsaved data is lost. A waiting stop/restart job goes on', async (event, p) => {
+    const s = getServer(p.id!)
+    const { pid } = await killServer(s)
+    audit(actorOf(event), 'server.kill', s.id, { pid })
+    return { ok: true, pid }
+  })
+
   route('POST', '/servers/:id/restart', 'Restart; with players online: announce + wait (body: warnSeconds) (job)', async (event, p) => {
     const s = getServer(p.id!)
     const b = await body<{ warnSeconds?: number }>(event)

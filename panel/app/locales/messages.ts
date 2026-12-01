@@ -24,6 +24,7 @@ const en = {
     status: 'Status', pid: 'PID', tmux: 'tmux session', port: 'Port', dir: 'Directory', autostart: 'Autostart after a reboot', autostartHint: 'Starts the server once after every boot (default: off).',
     stopWarning: 'Warning time when players are online (seconds)', displayName: 'Display name', warnTitle: 'Players online', warnText: '{n} player(s) online. They are warned and disconnected after {s} s (on a restart they are sent to the lobby).',
     stopConfirm: 'Really stop {name}?', restartConfirm: 'Really restart {name}?', new: 'New server', remove: 'Remove server',
+    forceStop: 'Force stop', forceStopHint: 'Kills the process of {name} at once – for a server that hangs and does not react to stop. Whatever it has not saved yet is lost.', forceStopped: '{name} was force stopped',
     removeText: 'The server is stopped, removed from Velocity and its directory is moved to ~/.craftdeck/archive (not deleted). Type the id to confirm:',
     pending: 'Changes are waiting for a restart', productionHint: 'Production server – players may be online.',
     register: 'Register an existing server', registerHint: 'For servers that already exist. Nothing in the directory is changed (if start.sh is missing, a simple one is created).', role: 'Role', type: 'Type', unregister: 'Remove from the panel'

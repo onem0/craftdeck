@@ -179,7 +179,7 @@ export function cloudOverview () {
     return {
       id: s.id, name: s.name, task: s.task, group: s.group, node: s.node || 'local', dynamic: !!s.dynamic, dir: s.dir, type: s.type,
       port: s.port, state: serviceState(s), desired: s.desired || 'stopped', players: playersOnService(s.id), busy: serviceOps.has(s.id),
-      createdAt: s.createdAt || null, pid, rssMb: ps?.rssMb ?? null, uptimeS: ps?.uptimeS ?? null,
+      createdAt: s.createdAt || null, pid, rssMb: ps?.rssMb ?? null, uptimeS: ps?.uptimeS ?? null, stoppingS: pid ? stoppingFor(s.id) : null,
       maxPlayers: typeof st?.maxPlayers === 'number' ? st.maxPlayers : null, tps: Array.isArray(st?.tps) ? Number(st.tps[0]) : null
     }
   })

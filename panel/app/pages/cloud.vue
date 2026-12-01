@@ -36,6 +36,7 @@
                       <UButton v-if="s.state === 'stopped' || s.state === 'crashed'" size="xs" variant="soft" icon="i-lucide-play" :loading="busy === s.id" @click="svc(s, 'start')" />
                       <UButton v-if="s.state === 'running' || s.state === 'starting'" size="xs" color="neutral" variant="soft" icon="i-lucide-rotate-cw" :loading="busy === s.id" @click="svc(s, 'restart')" />
                       <UButton v-if="s.state === 'running' || s.state === 'starting'" size="xs" color="warning" variant="soft" icon="i-lucide-square" :loading="busy === s.id" @click="svc(s, 'stop')" />
+                      <UButton v-if="stuck(s)" size="xs" color="error" variant="soft" icon="i-lucide-zap" :title="t('server.forceStop')" :loading="killing === s.id" @click="forceStop(s)" />
                       <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-copy" :title="t('cloud.copyToTemplate')" @click="copyDialog(s)" />
                       <UButton v-if="s.state === 'stopped' && !s.dynamic" size="xs" color="error" variant="ghost" icon="i-lucide-trash-2" @click="svc(s, 'delete')" />
                     </div>
@@ -231,6 +232,18 @@ async function svc (s: any, action: string) {
   if (action === 'delete' && !confirm(t('cloud.deleteConfirm', { name: s.id }))) return
   busy.value = s.id
   try { await waitJob(await post(`/cloud/services/${s.id}/${action}`, { warnSeconds: action === 'start' ? undefined : 0 })) } catch {} finally { busy.value = ''; await refresh() }
+}
+/** A stop waits for the service to end for a while – offer force stop. */
+function stuck (s: any) { return (s.stoppingS ?? -1) >= FORCE_STOP_AFTER_S }
+const killing = ref('')
+async function forceStop (s: any) {
+  if (!confirm(t('server.forceStopHint', { name: s.id }))) return
+  killing.value = s.id
+  try {
+    await post(`/servers/${s.id}/kill`)
+    // a stop started here finishes on its own (with its own message)
+    if (busy.value !== s.id) toast.add({ title: t('common.done'), description: t('server.forceStopped', { name: s.id }), color: 'success', icon: 'i-lucide-check' })
+  } catch {} finally { killing.value = ''; await refresh() }
 }
 async function taskAction (tk: any, action: string) { try { await waitJob(await post(`/cloud/tasks/${tk.name}/${action}`)) } catch {} await refresh() }
 async function saveNode (n: any) {

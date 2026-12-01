@@ -46,6 +46,7 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `GET` | `/api/v1/servers/:id` | One server with status, JVM and priority |
 | `POST` | `/api/v1/servers/:id/start` | Start (job) |
 | `POST` | `/api/v1/servers/:id/stop` | Stop; with players online: announce + wait (body: warnSeconds) (job) |
+| `POST` | `/api/v1/servers/:id/kill` | Force stop: kills the process at once (SIGKILL) – for a server that does not react to stop; unsaved data is lost. A waiting stop/restart job goes on |
 | `POST` | `/api/v1/servers/:id/restart` | Restart; with players online: announce + wait (body: warnSeconds) (job) |
 | `POST` | `/api/v1/servers/:id/command` | Run a console command (Paper: RCON with output, Velocity: console) |
 | `GET` | `/api/v1/servers/:id/logs` | Log files (archive) |

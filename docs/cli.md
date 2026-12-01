@@ -20,6 +20,7 @@ craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1
   status                                   all servers, host, network summary
   server list | info <id>
   server start|stop|restart <id> [--warn S] stop/restart warn players and wait S seconds (default from settings)
+  server kill <id>                         force stop: kills a server that does not react to stop (unsaved data is lost)
   server cmd <id> "<command>"              Paper: RCON with output, Velocity: console
   server console <id> "<command>"          type into the console (output goes to the log)
   server logs <id> [--tail N] [--file F]   latest.log (or an archived log)

@@ -126,6 +126,7 @@ const HELP = `craftdeck – manage the Minecraft network (panel CLI, talks to ${
   status                                   all servers, host, network summary
   server list | info <id>
   server start|stop|restart <id> [--warn S] stop/restart warn players and wait S seconds (default from settings)
+  server kill <id>                         force stop: kills a server that does not react to stop (unsaved data is lost)
   server cmd <id> "<command>"              Minecraft servers: RCON with output, Velocity: console
   server console <id> "<command>"          type into the console (output goes to the log)
   server logs <id> [--tail N] [--file F]   latest.log (or an archived log)
@@ -326,6 +327,7 @@ async function server (c, r) {
     case 'info': return out(await get(P`/servers/${need(id, 'server id')}`))
     case 'start': return job(await post(P`/servers/${need(id, 'server id')}/start`))
     case 'stop': case 'restart': return job(await post(P`/servers/${need(id, 'server id')}/${c}`, flags.warn !== undefined ? { warnSeconds: Number(flags.warn) } : {}))
+    case 'kill': return out(await post(P`/servers/${need(id, 'server id')}/kill`), r => console.log(`✔ ${id} force stopped (pid ${r.pid} killed)`))
     case 'cmd': { const o = await post(P`/servers/${need(id, 'server id')}/command`, { command: need(r.slice(1).join(' '), 'command') }); return out(o.output ?? '(sent to the console)') }
     case 'console': return out(await post(P`/servers/${need(id, 'server id')}/command`, { command: need(r.slice(1).join(' '), 'command'), console: true }))
     case 'logs': return out(await api('GET', P`/servers/${need(id, 'server id')}/logs/${flags.file || 'latest.log'}?tail=${flags.tail || 100}`, undefined, true))

@@ -26,6 +26,8 @@ export interface ServerStatus {
   autostart: boolean
   rcon: boolean
   pendingRestart: boolean
+  /** Seconds since a stop job sent the stop command and the process is still there (after the warning), else null. */
+  stoppingS: number | null
 }
 
 // ---------------------------------------------------------------- caches (rcon queries are not free)
@@ -147,7 +149,8 @@ export async function serverStatus (s: ServerEntry): Promise<ServerStatus> {
     version: serverVersion(s),
     autostart: !!s.autostart,
     rcon: isGameServer(s) && rconInfo(s).enabled,
-    pendingRestart: pendingRestart.has(s.id)
+    pendingRestart: pendingRestart.has(s.id),
+    stoppingS: running ? stoppingFor(s.id) : null
   }
 }
 
@@ -165,7 +168,8 @@ export async function playersOn (s: ServerEntry): Promise<PlayerInfo[]> {
 export async function sendConsole (s: ServerEntry, command: string): Promise<void> {
   const cmd = oneLine(command, 4000).replace(/^\//, '')
   if (!cmd.trim()) throw createError({ statusCode: 400, statusMessage: 'Empty command' })
-  if (!(await tmuxHasSession(s.tmux)) || !javaPid(s.dir)) throw createError({ statusCode: 409, statusMessage: `${s.name} is not running` })
+  if (!javaPid(s.dir)) throw createError({ statusCode: 409, statusMessage: `${s.name} is not running` })
+  if (!(await tmuxHasSession(s.tmux))) throw createError({ statusCode: 409, statusMessage: `${s.name} has no console (tmux session "${s.tmux}" is gone)` })
   await tmuxSend(s.tmux, cmd)
 }
 
@@ -191,11 +195,21 @@ export async function warnAndWait (s: ServerEntry, job: Job, seconds: number, wh
   const marks = [seconds, 30, 10, 5].filter((m, i, a) => m <= seconds && a.indexOf(m) === i)
   let left = seconds
   for (const m of marks) {
-    if (m < left) { await sleep((left - m) * 1000); left = m }
+    if (m < left) { if (!(await sleepWhileRunning(s, (left - m) * 1000))) return; left = m }
     if (isGameServer(s)) await tryRcon(s, `tellraw @a {"text":${JSON.stringify(msg(left))},"color":"gold"}`) ?? sendConsole(s, `say ${msg(left)}`).catch(() => {})
     else await broadcastNetwork(msg(left)).catch(() => {})
   }
-  await sleep(left * 1000)
+  await sleepWhileRunning(s, left * 1000)
+}
+
+/** Sleeps, but returns false as soon as the server's process is gone (e.g. force stopped during the warning). */
+async function sleepWhileRunning (s: ServerEntry, ms: number): Promise<boolean> {
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    if (!javaPid(s.dir)) return false
+    await sleep(Math.min(1000, end - Date.now()))
+  }
+  return true
 }
 
 /** Velocity has no broadcast command – send to every server behind it. */
@@ -219,15 +233,53 @@ export async function stopServer (s: ServerEntry, job: Job, opts: { warnSeconds?
   if (!pid) { jobLog(job, `${s.name} is not running`); return }
   const warn = opts.warnSeconds ?? s.stopWarningSeconds ?? getConfig().network.defaultStopWarningSeconds
   await warnAndWait(s, job, warn, opts.reason || 'stop')
+  const stopped = () => { jobLog(job, `${s.name} stopped`); pendingRestart.delete(s.id) }
+  if (!pidAlive(pid)) return stopped()
   jobLog(job, `Stopping ${s.name} (pid ${pid}) …`)
-  if (isProxyType(s.type)) await sendConsole(s, 'shutdown')
-  else if (rconInfo(s).enabled) { await tryRcon(s, 'stop') ; if (pidAlive(pid)) await sendConsole(s, 'stop').catch(() => {}) }
-  else await sendConsole(s, 'stop')
-  for (let i = 0; i < 240; i++) {
-    if (!pidAlive(pid)) { jobLog(job, `${s.name} stopped`); pendingRestart.delete(s.id); return }
-    await sleep(1000)
+  stopping.set(s.id, { since: Date.now(), job })
+  job.stopSentAt = new Date().toISOString()
+  try {
+    // a server that hangs (e.g. crashed during startup) may not react to this – that is what force stop (killServer) is for
+    const send = (cmd: string) => sendConsole(s, cmd).catch((e) => { throw new Error(`the ${cmd} command did not reach the console of ${s.name} (${e.statusMessage || e.message}) – force stop it`) })
+    if (isProxyType(s.type)) await send('shutdown')
+    else if (rconInfo(s).enabled) { await tryRcon(s, 'stop'); if (pidAlive(pid)) await sendConsole(s, 'stop').catch(() => {}) }
+    else await send('stop')
+    for (let i = 0; i < 240; i++) {
+      if (!pidAlive(pid) || javaPid(s.dir) !== pid) return stopped() // a killed process can linger as a zombie for a moment
+      await sleep(1000)
+    }
+  } finally {
+    if (stopping.get(s.id)?.job === job) stopping.delete(s.id)
+    delete job.stopSentAt
   }
-  throw new Error(`${s.name} is still running after 240 s – check the console (tmux attach -t ${s.tmux})`)
+  throw new Error(`${s.name} is still running after 240 s – force stop it (panel, or: craftdeck server kill ${s.id}) or check the console (tmux attach -t ${s.tmux})`)
+}
+
+/** Stop jobs that sent the stop command and wait for the process to end, per server id. */
+const stopping = new Map<string, { since: number; job: Job }>()
+
+/** Seconds since the stop command went out while the server is still running (null: no stop waiting). */
+export function stoppingFor (id: string): number | null {
+  const t = stopping.get(id)
+  return t ? Math.floor((Date.now() - t.since) / 1000) : null
+}
+
+/**
+ * Force stop: kills the java process (SIGKILL) of a server that does not react to "stop" – it hangs or crashed during
+ * startup. What the server has not saved yet is lost. A stop or restart job that waits for the server notices it and
+ * goes on; without one the server stays stopped (services: desired = stopped, so the cloud manager does not restart it).
+ */
+export async function killServer (s: ServerEntry): Promise<{ pid: number }> {
+  const pid = javaPid(s.dir)
+  if (!pid) throw createError({ statusCode: 409, statusMessage: `${s.name} is not running` })
+  setDesired(s.id, 'stopped')
+  const waiting = stopping.get(s.id)?.job // e.g. "stop all" of a task: its target is the task
+  for (const j of new Set([...runningJobs(s.id), ...(waiting ? [waiting] : [])])) jobLog(j, `Force stop: killing ${s.name} (pid ${pid})`)
+  try { process.kill(pid, 'SIGKILL') } catch (e: any) { if (e?.code !== 'ESRCH') throw e }
+  for (let i = 0; i < 50 && javaPid(s.dir) === pid; i++) await sleep(200)
+  if (javaPid(s.dir) === pid) throw createError({ statusCode: 500, statusMessage: `${s.name} (pid ${pid}) is still there after SIGKILL` })
+  pendingRestart.delete(s.id)
+  return { pid }
 }
 
 export async function startServer (s: ServerEntry, job: Job): Promise<void> {

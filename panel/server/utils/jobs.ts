@@ -12,6 +12,8 @@ export interface Job {
   error?: string
   started: string
   finished?: string
+  /** Set while a stop in this job has sent the stop command and waits for the process to end (the panel then offers force stop). */
+  stopSentAt?: string
 }
 
 const jobs = new Map<string, Job>()
@@ -47,6 +49,11 @@ export function getJob (id: string): Job {
   const j = jobs.get(id)
   if (!j) throw createError({ statusCode: 404, statusMessage: 'Unknown job' })
   return j
+}
+
+/** Jobs that are still running for a target (e.g. a stop of a server). */
+export function runningJobs (target: string): Job[] {
+  return [...jobs.values()].filter(j => j.state === 'running' && j.target === target)
 }
 
 export function listJobs (): Job[] {
