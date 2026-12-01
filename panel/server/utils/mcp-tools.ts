@@ -674,6 +674,7 @@ export const MCP_TOOLS: McpTool[] = [
     input: obj({ server: SERVER, path: { type: 'string', maxLength: 500, description: 'Folder relative to the server directory, default the top folder' } }, ['server']), readOnly: true, idempotent: true,
     run: async (a, ctx) => {
       const s = ctx.server(a.server)
+      noRemoteFiles(s)
       const paths = limitList(ctx.grant, 'paths')
       const rel = normalizePath(String(a.path || ''))
       const real = rel !== null ? realServerPath(s.dir, rel) : null
@@ -694,6 +695,7 @@ export const MCP_TOOLS: McpTool[] = [
     input: obj({ server: SERVER, path: { type: 'string', maxLength: 500, description: 'File relative to the server directory, e.g. "server.properties"' } }, ['server', 'path']), readOnly: true, idempotent: true,
     run: async (a, ctx) => {
       const s = ctx.server(a.server)
+      noRemoteFiles(s)
       const paths = limitList(ctx.grant, 'paths')
       const rel = normalizePath(String(a.path))
       const what = `file ${JSON.stringify(rel || String(a.path))}`
@@ -705,6 +707,12 @@ export const MCP_TOOLS: McpTool[] = [
     }
   }
 ]
+
+/** The path checks of list_files/read_file resolve symlinks in the folder – only possible on this machine. */
+function noRemoteFiles (s: ServerEntry): void {
+  const n = remoteNodeOf(s)
+  if (n) throw new McpToolError(`${s.id} runs on node ${n.id} – its files cannot be read through MCP (use the panel)`)
+}
 
 /** Permissions whose tools start background jobs (get_job is offered with them). */
 export const JOB_PERMS = new Set(['server.start', 'server.stop', 'server.restart', 'cloud.launch', 'automation.run'])

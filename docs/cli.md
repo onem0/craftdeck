@@ -60,12 +60,15 @@ craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1
   send <player-uuid> <group:NAME|service:NAME>        send a player through the proxy
   cloud status                                        nodes (RAM), tasks, services, recent manager events
   cloud maintenance on|off                             network maintenance flag (enforced by a plugin, e.g. a maintenance module)
-  cloud node set <id> key=value ...                    e.g. ramBudgetMb=12000 portRange=[30000,30099]
+  cloud node list | show <id> | set <id> key=value ...   e.g. ramBudgetMb=12000 portRange=[30000,30099] address=203.0.113.7
+  cloud node add <id> host=<ip|name> [user=root] [sshPort=22] [address=..] [ramBudgetMb=..] [dir=~/craftdeck-node]
+                                                       a remote machine (docs/nodes.md) – prints the line for its authorized_keys
+  cloud node install <id> | update <id> | reconnect <id> | reset-host-key <id> | remove <id> [--keep-agent]
   cloud group list | create <name> [key=value ...] | set <name> key=value ... | delete <name>
                                                        keys: templates=[..] jvmFlags=[..] properties={..} env={..} fallback maintenance restart={..}
   cloud task list | show <name> | create <name> key=value ... [--eula] | set <name> key=value ... | delete <name>
                                                        keys: type version memory groups=[..] templates=[..] static minServices maxServices
-                                                       autostart enabled startOrder maintenance properties={..} env={..} envFiles=[..]
+                                                       autostart enabled startOrder maintenance properties={..} env={..} envFiles=[..] node
                                                        restart={"mode":"always|on-crash|never","delaySeconds":5,"maxRestarts":3,"windowMinutes":10,"inMaintenance":"restart|stay-down"}
                                                        autoscale={"enabled":true,"playersPerService":20,"scaleUpAt":0.8} staticDir staticServiceId ...
   cloud task launch <name> | stop-all <name>           one more service / stop all services of a task

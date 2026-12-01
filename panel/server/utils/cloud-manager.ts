@@ -48,12 +48,18 @@ async function tick (): Promise<void> {
   if (running) return
   running = true
   try {
+    // 0. what runs on the remote nodes (their agents answer through the SSH connections) – a slow node does not hold
+    //    up the services of this machine: its answer is used by a later tick
+    await Promise.race([refreshRemoteNodes(), sleep(5000)])
     const c = getConfig()
     const services = c.servers.filter(s => s.task)
     // 1. services that stopped on their own (crash, /stop in the console): restart policy
     for (const s of services) {
       if (serviceOps.has(s.id)) continue
-      const alive = !!javaPid(s.dir)
+      // a node that does not answer: its services may well run – nothing is decided about them until it is back
+      // (and nothing on a state the node reported before the last start/stop of the service)
+      if (!serverKnown(s) || !remoteStateFresh(s)) continue
+      const alive = !!pidOf(s)
       if (alive) { lastSeenAlive.set(s.id, Date.now()); continue }
       if (s.desired !== 'running') {
         if (s.dynamic) {
@@ -106,6 +112,8 @@ async function tick (): Promise<void> {
     const network = proxyRunning()
     for (const task of [...c.cloud.tasks].sort((a, b) => a.startOrder - b.startOrder)) {
       if (task.static || isProxyType(task.type) || task.enabled === false) continue
+      const tn = c.cloud.nodes.find(n => n.id === task.node)
+      if (tn?.remote && !nodeOnline(tn.id)) continue // its node is not reachable
       if ((startBlockedUntil.get(task.name) || 0) > Date.now() || launching.has(task.name)) continue
       const mine = getConfig().servers.filter(s => s.task === task.name)
       if (mine.some(s => serviceOps.has(s.id) || serviceState(s) === 'prepared' || serviceState(s) === 'starting')) continue
@@ -173,8 +181,8 @@ async function tick (): Promise<void> {
 export function cloudOverview () {
   const c = getConfig()
   const services = c.servers.filter(s => s.task).map((s) => {
-    const pid = javaPid(s.dir)
-    const ps = pid ? procStats(pid) : null
+    const pid = pidOf(s)
+    const ps = pid ? statsOf(s) : null
     const st = serviceStatus(s.id)?.server
     return {
       id: s.id, name: s.name, task: s.task, group: s.group, node: s.node || 'local', dynamic: !!s.dynamic, dir: s.dir, type: s.type,
@@ -186,7 +194,7 @@ export function cloudOverview () {
   return {
     maintenance: c.cloud.maintenance,
     proxyRunning: proxyRunning(),
-    nodes: c.cloud.nodes.map(n => ({ ...n, usage: nodeUsageMb(n.id) })),
+    nodes: c.cloud.nodes.map(n => nodeView(n)),
     groups: c.cloud.groups,
     tasks: c.cloud.tasks.map(t => ({ ...t, services: services.filter(s => s.task === t.name).map(s => s.id) })),
     services,

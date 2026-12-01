@@ -137,8 +137,8 @@ const CLOUD_SUBS: Record<string, string[]> = {
   service: ['list', 'start', 'stop', 'restart', 'delete', 'copy'],
   template: ['list', 'create', 'delete', 'ls', 'cat', 'rm', 'mkdir']
 }
-/** Task/group fields that decide what runs on the machine (JVM flags, environment, folders) – panel/CLI only. */
-const HOST_KEYS = new Set(['jvmFlags', 'env', 'envFiles', 'staticDir', 'staticServiceId', 'dir', 'servicesDir'])
+/** Task/group fields that decide what runs on the machine and which machine (JVM flags, environment, folders, node) – panel/CLI only. */
+const HOST_KEYS = new Set(['jvmFlags', 'env', 'envFiles', 'staticDir', 'staticServiceId', 'dir', 'servicesDir', 'node'])
 
 export function execDenied (argv: string[]): string | null {
   const { flags, args } = parseCliArgs(argv)

@@ -170,6 +170,7 @@ export function removeServer (id: string, confirm: string, who: Actor): Job {
   const s = getServer(id)
   if (confirm !== id) throw createError({ statusCode: 400, statusMessage: 'Type the server id to confirm' })
   if (isProxyType(s.type)) throw createError({ statusCode: 400, statusMessage: 'The proxy cannot be removed here' })
+  localDir(s, 'removing it as a server (delete the service in the cloud instead)')
   return startJob('server.remove', id, who, async (job) => {
     await stopServer(s, job, {})
     const proxy = proxyServer()

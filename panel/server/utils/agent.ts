@@ -1,0 +1,277 @@
+// Node agent (CRAFTDECK_ROLE=agent): this program on a remote machine. The panel reaches it through its SSH tunnel
+// (127.0.0.1:agentPort, agent token) and sends it the configuration of this node – its tasks, groups and services,
+// the permission settings and the secrets the services need. The agent prepares the folders of its services from the
+// templates (the panel copies them over with rsync), downloads the server jars itself, starts and stops the services
+// in tmux, reports their processes, and answers the server pages the panel forwards (files, plugins, worlds, logs,
+// console). It decides nothing on its own: no cloud manager, no restart policies, no autostart (docs/nodes.md).
+import { createHash, randomBytes } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { cpus, totalmem } from 'node:os'
+
+export const AGENT_TOKEN_FILE = join(CRAFTDECK_HOME, 'agent-token')
+const SECRETS_DIR = join(CRAFTDECK_HOME, 'secrets')
+const ENV_DIR = join(SECRETS_DIR, 'env')
+export const STAGING_DIR = join(CRAFTDECK_HOME, 'staging')
+
+let token: string | null = null
+export function agentToken (): string {
+  if (token) return token
+  if (!existsSync(AGENT_TOKEN_FILE)) throw new Error(`${AGENT_TOKEN_FILE} is missing – the node is not installed`)
+  token = readFileSync(AGENT_TOKEN_FILE, 'utf8').trim()
+  if (token.length < 32) throw new Error('agent token too short')
+  return token
+}
+
+/** The proxy's modern forwarding secret as the panel sent it (start.sh of the services reads it). */
+export function agentForwardingSecretFile (): string | null {
+  const f = join(SECRETS_DIR, 'forwarding.secret')
+  return existsSync(f) ? f : null
+}
+
+/** URL of the panel's SDK for the services of this node (the SSH tunnel's end on this machine). */
+export function agentSdkApi (): string {
+  return getConfig().agent?.sdkApi || 'http://127.0.0.1:8461'
+}
+
+function writeSecret (file: string, content: string | null): void {
+  if (content === null) { rmSync(file, { force: true }); return }
+  mkdirSync(join(file, '..'), { recursive: true, mode: 0o700 })
+  writeFileSync(file, content, { mode: 0o600 })
+  chmodSync(file, 0o600)
+}
+
+export interface AgentConfigPayload {
+  node: NodeEntry
+  groups: GroupEntry[]
+  tasks: TaskEntry[]
+  servers: ServerEntry[]
+  maintenance: boolean
+  permissions: PermissionsConfig | null
+  network: { defaultStopWarningSeconds: number; stopMessage?: string; restartMessage?: string }
+  sdkApi: string
+  secrets: { forwarding: string | null; permissions: string | null; envFiles: Record<string, string> }
+}
+
+function bad (msg: string): never {
+  throw createError({ statusCode: 400, statusMessage: msg })
+}
+
+/** Takes over the configuration the panel sent (it is the only source of truth for this node). */
+export function applyAgentConfig (p: AgentConfigPayload): { servers: number } {
+  if (!p || typeof p !== 'object' || !p.node || !Array.isArray(p.servers) || !Array.isArray(p.tasks) || !Array.isArray(p.groups)) bad('invalid node configuration')
+  const node = { ...p.node }
+  delete node.remote
+  if (!NODE_ID.test(node.id) || !node.servicesDir?.startsWith('/')) bad('invalid node entry')
+  // the services of this node live in its services folder – nothing else is touched
+  for (const s of p.servers) {
+    if (!s || typeof s.id !== 'string' || typeof s.dir !== 'string' || !s.dir.startsWith(node.servicesDir + '/') || s.dir.split('/').includes('..')) bad(`service ${s?.id}: folder outside ${node.servicesDir}`)
+    if (s.node !== node.id) bad(`service ${s.id} belongs to node ${s.node}`)
+  }
+  if (typeof p.sdkApi !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(p.sdkApi)) bad('sdkApi')
+  // secrets: forwarding secret, database credentials, env files of the tasks (all mode 600)
+  writeSecret(join(SECRETS_DIR, 'forwarding.secret'), typeof p.secrets?.forwarding === 'string' ? p.secrets.forwarding : null)
+  writeSecret(join(SECRETS_DIR, 'permissions.env'), typeof p.secrets?.permissions === 'string' ? p.secrets.permissions : null)
+  const envMap = new Map<string, string>()
+  const keep = new Set<string>()
+  for (const [orig, content] of Object.entries(p.secrets?.envFiles || {})) {
+    if (typeof content !== 'string' || content.length > 64 * 1024) continue
+    const name = createHash('sha1').update(orig).digest('hex').slice(0, 16) + '.env'
+    writeSecret(join(ENV_DIR, name), content)
+    envMap.set(orig, join(ENV_DIR, name))
+    keep.add(name)
+  }
+  if (existsSync(ENV_DIR)) for (const f of readdirSync(ENV_DIR)) if (!keep.has(f)) rmSync(join(ENV_DIR, f), { force: true })
+  const tasks = p.tasks.map(t => ({ ...t, envFiles: (t.envFiles || []).map(f => envMap.get(f)).filter((x): x is string => !!x) }))
+  const perms = p.permissions
+    ? { ...p.permissions, storage: { ...p.permissions.storage, credentialsFile: 'secrets/permissions.env', container: null } }
+    : { ...defaultPermissions(), enabled: false }
+  updateConfig((c) => {
+    c.cloud = { nodes: [node], groups: p.groups, tasks, maintenance: !!p.maintenance }
+    c.servers = p.servers
+    c.permissions = perms
+    c.network = { ...c.network, defaultStopWarningSeconds: p.network?.defaultStopWarningSeconds ?? 60, stopMessage: p.network?.stopMessage, restartMessage: p.network?.restartMessage }
+    c.agent = { sdkApi: p.sdkApi }
+  })
+  return { servers: p.servers.length }
+}
+
+export interface AgentServiceState {
+  exists: boolean
+  pid: number | null
+  ready: boolean
+  stats: ProcStats | null
+  tmux: boolean
+  exit: 'clean' | 'crash' | 'unknown' | null
+  version: string | null
+  jvm: JvmSettings | null
+  rcon: boolean
+  stoppingS: number | null
+  bridge: { jar: string | null; fingerprint: string | null }
+  luckperms: string | null
+}
+
+export interface AgentState {
+  t: number
+  build: string
+  ports: number[]
+  services: Record<string, AgentServiceState>
+  host: { cpus: number; cpuPct: number | null; memTotalMb: number; memAvailableMb: number; load: number[]; diskFreeMb: number | null }
+}
+
+function bridgeOf (s: ServerEntry): AgentServiceState['bridge'] {
+  const platform = software(s.type).bridge
+  const dir = join(s.dir, 'plugins')
+  if (!platform || !existsSync(dir)) return { jar: null, fingerprint: null }
+  const jar = readdirSync(dir).filter(f => BRIDGE_PATTERN[platform].test(f)).sort().pop() || null
+  return { jar, fingerprint: jar ? jarFingerprint(join(dir, jar)) : null }
+}
+
+/** Processes, ports and files of the services of this node (the panel asks every few seconds). */
+export async function agentState (): Promise<AgentState> {
+  const c = getConfig()
+  const ports = [...new Set(listeningPorts().map(p => p.port))]
+  const java = javaProcesses()
+  const sessions = await tmuxSessions()
+  const services: Record<string, AgentServiceState> = {}
+  for (const s of c.servers) {
+    const pid = java.get(s.dir) ?? null
+    services[s.id] = {
+      exists: existsSync(s.dir),
+      pid,
+      ready: !!pid && ports.includes(s.port),
+      stats: pid ? procStats(pid) : null,
+      tmux: sessions.has(s.tmux),
+      exit: pid ? null : exitKind(s),
+      version: serverVersion(s),
+      jvm: readJvm(s.dir),
+      rcon: isGameServer(s) && existsSync(s.dir) && rconInfo(s).enabled,
+      stoppingS: pid ? stoppingFor(s.id) : null,
+      bridge: bridgeOf(s),
+      luckperms: software(s.type).luckperms ? jarsIn(s.dir, software(s.type).luckperms!).sort().pop() || null : null
+    }
+  }
+  const h = hostStatus()
+  let diskFreeMb: number | null = null
+  try { const st = statfsSync(localNode().servicesDir); diskFreeMb = Math.round(st.bavail * st.bsize / 1048576) } catch {}
+  return {
+    t: Date.now(), build: buildInfo().id, ports, services,
+    host: { cpus: h.cpuCount, cpuPct: h.cpuPct, memTotalMb: h.memory.totalMb, memAvailableMb: h.memory.availableMb, load: h.load, diskFreeMb }
+  }
+}
+
+export function agentHello () {
+  const n = localNode()
+  return {
+    build: buildInfo(),
+    node: n?.id || null,
+    home: CRAFTDECK_HOME,
+    servicesDir: n?.servicesDir || null,
+    arch: process.arch,
+    node_version: process.version,
+    cpus: cpus().length,
+    memTotalMb: Math.round(totalmem() / 1048576),
+    services: getConfig().servers.length
+  }
+}
+
+// ---------------------------------------------------------------- service folders
+
+/** Agent side of a service the panel registered: the folder (templates, jar, bridge, configs, start.sh). */
+export async function agentBuild (id: string, job: Job): Promise<void> {
+  const s = getServer(id)
+  const task = getTask(s.task || '')
+  await buildServiceDir(s, task, job)
+}
+
+/** Agent side of a start: start.sh after the task, the SDK token the panel issued, then the usual start. */
+export async function agentStart (id: string, tokenForService: string, job: Job): Promise<void> {
+  const s = getServer(id)
+  if (typeof tokenForService !== 'string' || tokenForService.length < 32) bad('token')
+  const task = s.task ? cloud().tasks.find(t => t.name === s.task) : undefined
+  if (task && existsSync(s.dir)) refreshStartSh(s, task)
+  writeServiceJson(s, tokenForService, agentSdkApi())
+  rmSync(join(s.dir, '.craftdeck', 'last-exit'), { force: true })
+  await startServer(s, job)
+}
+
+function deploymentFilter (d: { template: string; includes?: string[]; excludes?: string[] }) {
+  parseRef(d.template)
+  for (const x of [...(d.includes || []), ...(d.excludes || [])]) if (typeof x !== 'string' || x.includes('..') || x.startsWith('/')) bad('includes/excludes: relative globs')
+  return { includes: d.includes || [], excludes: [...TEMPLATE_EXCLUDES, ...(d.excludes || [])] }
+}
+
+/** Copies (parts of) a service into a fresh staging folder; the panel fetches it with rsync and asks to clean it. */
+function stage (s: ServerEntry, includes: string[], excludes: string[]): { dir: string; files: number } {
+  const dir = join(STAGING_DIR, `${s.id}-${Date.now()}-${randomBytes(3).toString('hex')}`)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const files = existsSync(s.dir) ? copyTree(s.dir, dir, includes, excludes) : 0
+  sanitizeTemplate(dir)
+  return { dir, files }
+}
+
+export async function agentStage (id: string, b: { includes?: string[]; excludes?: string[] }, job: Job): Promise<{ dir: string; files: number }> {
+  const s = getServer(id)
+  const f = deploymentFilter({ template: 'x/x', includes: b.includes, excludes: b.excludes })
+  if (javaPid(s.dir) && isGameServer(s)) {
+    await tryRcon(s, 'save-all flush')
+    await sleep(1500)
+    jobLog(job, 'save-all flush done (the server keeps running)')
+  }
+  const r = stage(s, f.includes, f.excludes)
+  jobLog(job, `${r.files} files of ${s.id} ready for the panel`)
+  return r
+}
+
+/**
+ * A dynamic service that stopped: deployments into staging folders (the panel copies them into its templates),
+ * tmux session and folder away. Static services keep their folder.
+ */
+export async function agentRemove (id: string, deployments: { template: string; includes?: string[]; excludes?: string[] }[]): Promise<{ staged: { template: string; dir: string; files: number }[]; deleted: boolean }> {
+  const s = getServer(id)
+  if (javaPid(s.dir)) throw createError({ statusCode: 409, statusMessage: `${s.id} is still running` })
+  const staged: { template: string; dir: string; files: number }[] = []
+  for (const d of Array.isArray(deployments) ? deployments.slice(0, 5) : []) {
+    const f = deploymentFilter(d)
+    staged.push({ template: d.template, ...stage(s, f.includes, f.excludes) })
+  }
+  if (await tmuxHasSession(s.tmux)) await tryRun('tmux', ['kill-session', '-t', `=${s.tmux}`])
+  let deleted = false
+  const tmpBase = serviceDirBase(localNode(), true)
+  if (s.dynamic && s.dir.startsWith(tmpBase + '/') && existsSync(s.dir)) {
+    rmSync(s.dir, { recursive: true, force: true })
+    deleted = true
+  }
+  return { staged, deleted }
+}
+
+/** A static service that is deleted: its folder goes into the archive of this node. */
+export async function agentArchive (id: string): Promise<{ archived: string | null }> {
+  const s = getServer(id)
+  if (javaPid(s.dir)) throw createError({ statusCode: 409, statusMessage: `stop ${s.id} first` })
+  if (await tmuxHasSession(s.tmux)) await tryRun('tmux', ['kill-session', '-t', `=${s.tmux}`])
+  if (!existsSync(s.dir)) return { archived: null }
+  const dest = join(ARCHIVE_DIR, 'services', `${s.id}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`)
+  mkdirSync(join(dest, '..'), { recursive: true })
+  renameSync(s.dir, dest)
+  return { archived: dest }
+}
+
+export function agentCleanStaging (dir: string): void {
+  const d = String(dir || '')
+  if (!d.startsWith(STAGING_DIR + '/') || d.includes('/../') || d.slice(STAGING_DIR.length + 1).includes('/')) bad('not a staging folder')
+  rmSync(d, { recursive: true, force: true })
+}
+
+/** Leftovers: staging folders older than a day, dynamic folders no service uses any more. */
+export function agentCleanup (): { removed: string[] } {
+  const removed = cleanupOrphans()
+  if (existsSync(STAGING_DIR)) {
+    for (const d of readdirSync(STAGING_DIR)) {
+      const p = join(STAGING_DIR, d)
+      const m = /-(\d{13})-[0-9a-f]{6}$/.exec(d)
+      if (m && Date.now() - Number(m[1]) > 86_400_000) { rmSync(p, { recursive: true, force: true }); removed.push(p) }
+    }
+  }
+  return { removed }
+}

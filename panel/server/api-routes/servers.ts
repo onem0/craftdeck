@@ -8,6 +8,11 @@ export function registerServerRoutes (): void {
 
   route('GET', '/servers/:id', 'One server with status, JVM and priority', async (_e, p) => {
     const s = getServer(p.id!)
+    const rn = remoteNodeOf(s)
+    if (rn) {
+      const host = nodeLinkInfo(rn)?.host
+      return { ...(await serverStatus(s)), jvm: jvmOf(s), priority: s.priority || null, priorityNow: null, cpuCount: host?.cpus ?? null, stopWarningSeconds: s.stopWarningSeconds ?? getConfig().network.defaultStopWarningSeconds }
+    }
     return { ...(await serverStatus(s)), jvm: readJvm(s.dir), priority: s.priority || null, priorityNow: await currentPriority(s.tmux), cpuCount: cpuCount(), stopWarningSeconds: s.stopWarningSeconds ?? getConfig().network.defaultStopWarningSeconds }
   })
 
@@ -334,6 +339,12 @@ export function registerServerRoutes (): void {
     if (b.memoryLow) { if (!/^\d+[KMGT]?$/.test(b.memoryLow)) throw createError({ statusCode: 400, statusMessage: 'memoryLow like 1G' }); pr.memoryLow = b.memoryLow }
     updateConfig((c) => { c.servers.find(x => x.id === s.id)!.priority = pr })
     audit(actorOf(event), 'server.priority', s.id, pr)
+    const rn = remoteNodeOf(s)
+    if (rn) {
+      // the node applies it to its own processes
+      await pushNodeConfig(rn)
+      return agentRequest(rn, 'POST', '/priority/apply', {})
+    }
     return applyPriority()
   })
 
@@ -375,6 +386,7 @@ export function registerServerRoutes (): void {
 
   route('DELETE', '/servers/:id/registry', 'Unregister a server from the panel (files and process are not touched)', (event, p) => {
     const s = getServer(p.id!)
+    localDir(s, 'unregistering it (delete the service in the cloud instead)')
     updateConfig((c) => { c.servers = c.servers.filter(x => x.id !== s.id) })
     audit(actorOf(event), 'server.unregister', s.id)
     return { ok: true }

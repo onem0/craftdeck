@@ -3,7 +3,7 @@
     <UCard>
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt class="text-muted">ID</dt><dd>{{ info.id }}</dd>
-        <dt class="text-muted">{{ t('server.status') }}</dt><dd><StatusBadge :running="info.running" :ready="info.ready" /></dd>
+        <dt class="text-muted">{{ t('server.status') }}</dt><dd><StatusBadge :running="info.running" :ready="info.ready" :reachable="info.reachable" /></dd>
         <dt class="text-muted">{{ t('server.software') }}</dt><dd>{{ sw.label(info.type) }}</dd>
         <dt class="text-muted">{{ t('common.version') }}</dt><dd>{{ info.version || '–' }}</dd>
         <dt class="text-muted">{{ t('server.port') }}</dt><dd>{{ info.port }}</dd>

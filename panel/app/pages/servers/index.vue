@@ -23,7 +23,7 @@
               <UBadge v-if="s.autostart" color="info" variant="subtle" label="autostart" />
               <UBadge v-if="s.pendingRestart" color="warning" variant="subtle" :label="t('server.pending')" />
               <span class="text-sm text-muted">{{ s.players ? s.players.length : '–' }} {{ t('common.players') }}</span>
-              <StatusBadge :running="s.running" :ready="s.ready" />
+              <StatusBadge :running="s.running" :ready="s.ready" :reachable="s.reachable" />
               <ServerActions :server="s" @done="refresh" />
             </div>
           </div>

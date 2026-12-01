@@ -27,7 +27,7 @@
           <template #header>
             <div class="flex items-center justify-between gap-2">
               <NuxtLink :to="`/servers/${s.id}`" class="font-semibold hover:underline">{{ s.name }}</NuxtLink>
-              <StatusBadge :running="s.running" :ready="s.ready" />
+              <StatusBadge :running="s.running" :ready="s.ready" :reachable="s.reachable" />
             </div>
           </template>
           <dl class="grid grid-cols-2 gap-x-3 gap-y-1 text-sm">

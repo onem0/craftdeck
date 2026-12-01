@@ -123,6 +123,9 @@ export function stripColors (s: string): string {
 export async function rcon (s: ServerEntry, command: string, timeoutMs?: number): Promise<string> {
   if (!isGameServer(s)) throw createError({ statusCode: 400, statusMessage: 'RCON is only available on Minecraft servers (not on the proxy)' })
   oneLine(command, 4000)
+  // a service on a remote node: RCON listens on 127.0.0.1 of that machine – its agent runs the command
+  const rn = remoteNodeOf(s)
+  if (rn) return (await remoteCommand(rn, s, command, 'rcon', (timeoutMs ?? 10_000) + 5000)) ?? ''
   const info = rconInfo(s)
   if (!info.enabled) throw createError({ statusCode: 409, statusMessage: `RCON is not enabled on ${s.id}` })
   const key = `${info.host}:${info.port}:${info.password}`

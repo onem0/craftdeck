@@ -28,6 +28,9 @@ export interface ServerStatus {
   pendingRestart: boolean
   /** Seconds since a stop job sent the stop command and the process is still there (after the warning), else null. */
   stoppingS: number | null
+  node: string
+  /** false: the server is on a remote node that does not answer right now (the values are unknown) */
+  reachable: boolean
 }
 
 // ---------------------------------------------------------------- caches (rcon queries are not free)
@@ -101,14 +104,16 @@ function jarVersion (s: ServerEntry): string | null {
 
 export function serverVersion (s: ServerEntry): string | null {
   // the jar is the truth (logs rotate at midnight); Paper/Purpur/Folia: "26.3-263", vanilla/Fabric: "26.3", Velocity: "4.3.1"
+  if (isRemote(s)) return remoteService(s)?.version ?? null
   return jarVersion(s)
 }
 
 export async function serverStatus (s: ServerEntry): Promise<ServerStatus> {
-  const pid = javaPid(s.dir)
+  const remote = isRemote(s)
+  const pid = pidOf(s)
   const running = pid !== null
-  const ready = running && isListening(s.port)
-  const stats = pid ? procStats(pid) : null
+  const ready = running && readyOf(s)
+  const stats = running ? statsOf(s) : null
   let players: PlayerInfo[] | null = null
   let maxPlayers: number | null = null
   let tps: number[] | null = null
@@ -139,7 +144,7 @@ export async function serverStatus (s: ServerEntry): Promise<ServerStatus> {
     port: s.port,
     running,
     ready,
-    tmuxSession: await tmuxHasSession(s.tmux),
+    tmuxSession: await hasTmux(s),
     pid,
     stats,
     players,
@@ -148,9 +153,11 @@ export async function serverStatus (s: ServerEntry): Promise<ServerStatus> {
     mspt,
     version: serverVersion(s),
     autostart: !!s.autostart,
-    rcon: isGameServer(s) && rconInfo(s).enabled,
+    rcon: isGameServer(s) && (remote ? !!remoteService(s)?.rcon : rconInfo(s).enabled),
     pendingRestart: pendingRestart.has(s.id),
-    stoppingS: running ? stoppingFor(s.id) : null
+    stoppingS: running ? stoppingFor(s.id) ?? remoteService(s)?.stoppingS ?? null : null,
+    node: s.node || 'local',
+    reachable: serverKnown(s)
   }
 }
 
@@ -168,6 +175,8 @@ export async function playersOn (s: ServerEntry): Promise<PlayerInfo[]> {
 export async function sendConsole (s: ServerEntry, command: string): Promise<void> {
   const cmd = oneLine(command, 4000).replace(/^\//, '')
   if (!cmd.trim()) throw createError({ statusCode: 400, statusMessage: 'Empty command' })
+  const rn = remoteNodeOf(s)
+  if (rn) { await remoteCommand(rn, s, cmd, 'console'); return }
   if (!javaPid(s.dir)) throw createError({ statusCode: 409, statusMessage: `${s.name} is not running` })
   if (!(await tmuxHasSession(s.tmux))) throw createError({ statusCode: 409, statusMessage: `${s.name} has no console (tmux session "${s.tmux}" is gone)` })
   await tmuxSend(s.tmux, cmd)
@@ -175,6 +184,8 @@ export async function sendConsole (s: ServerEntry, command: string): Promise<voi
 
 /** Minecraft servers: RCON (returns the output), Velocity: console via tmux (output appears in the log). */
 export async function command (s: ServerEntry, cmd: string): Promise<string | null> {
+  const rn = remoteNodeOf(s)
+  if (rn) return remoteCommand(rn, s, oneLine(cmd, 4000), 'auto')
   if (isGameServer(s) && rconInfo(s).enabled) return rcon(s, cmd)
   await sendConsole(s, cmd)
   return null
@@ -205,9 +216,11 @@ export async function warnAndWait (s: ServerEntry, job: Job, seconds: number, wh
 /** Sleeps, but returns false as soon as the server's process is gone (e.g. force stopped during the warning). */
 async function sleepWhileRunning (s: ServerEntry, ms: number): Promise<boolean> {
   const end = Date.now() + ms
+  const rn = remoteNodeOf(s)
   while (Date.now() < end) {
-    if (!javaPid(s.dir)) return false
-    await sleep(Math.min(1000, end - Date.now()))
+    if (rn) await refreshNode(rn)
+    if (!pidOf(s) && serverKnown(s)) return false
+    await sleep(Math.min(rn ? 3000 : 1000, end - Date.now()))
   }
   return true
 }
@@ -215,7 +228,7 @@ async function sleepWhileRunning (s: ServerEntry, ms: number): Promise<boolean> 
 /** Velocity has no broadcast command – send to every server behind it. */
 export async function broadcastNetwork (message: string): Promise<void> {
   for (const s of getConfig().servers) {
-    if (behindProxy(s.type) && javaPid(s.dir)) {
+    if (behindProxy(s.type) && pidOf(s)) {
       await tryRcon(s, `tellraw @a {"text":${JSON.stringify(oneLine(message, 500))},"color":"gold"}`)
     }
   }
@@ -229,6 +242,8 @@ function setDesired (id: string, desired: 'running' | 'stopped'): void {
 
 export async function stopServer (s: ServerEntry, job: Job, opts: { warnSeconds?: number; reason?: 'restart' | 'stop' } = {}): Promise<void> {
   setDesired(s.id, 'stopped')
+  const rn = remoteNodeOf(s)
+  if (rn) return stopRemote(rn, s, job, opts)
   const pid = javaPid(s.dir)
   if (!pid) { jobLog(job, `${s.name} is not running`); return }
   const warn = opts.warnSeconds ?? s.stopWarningSeconds ?? getConfig().network.defaultStopWarningSeconds
@@ -258,6 +273,27 @@ export async function stopServer (s: ServerEntry, job: Job, opts: { warnSeconds?
 /** Stop jobs that sent the stop command and wait for the process to end, per server id. */
 const stopping = new Map<string, { since: number; job: Job }>()
 
+/** Stop on a remote node: the agent announces, sends the stop command and waits; the panel follows its job. */
+async function stopRemote (rn: NodeEntry, s: ServerEntry, job: Job, opts: { warnSeconds?: number; reason?: 'restart' | 'stop' }): Promise<void> {
+  await refreshNode(rn, true)
+  if (!pidOf(s)) { jobLog(job, `${s.name} is not running`); pendingRestart.delete(s.id); return }
+  const warn = opts.warnSeconds ?? s.stopWarningSeconds ?? getConfig().network.defaultStopWarningSeconds
+  try {
+    await agentJob(rn, `/agent/services/${encodeURIComponent(s.id)}/stop`, { warnSeconds: warn, reason: opts.reason || 'stop' }, job, {
+      onPoll: (j) => {
+        // the stop command went out on the node: the panel offers force stop from now on
+        if (j.stopSentAt && !stopping.has(s.id)) { stopping.set(s.id, { since: Date.parse(j.stopSentAt) || Date.now(), job }); job.stopSentAt = j.stopSentAt }
+      }
+    })
+    pendingRestart.delete(s.id)
+  } finally {
+    if (stopping.get(s.id)?.job === job) stopping.delete(s.id)
+    delete job.stopSentAt
+    remoteOpEnded(s.id)
+    await refreshNode(rn, false, true)
+  }
+}
+
 /** Seconds since the stop command went out while the server is still running (null: no stop waiting). */
 export function stoppingFor (id: string): number | null {
   const t = stopping.get(id)
@@ -270,6 +306,17 @@ export function stoppingFor (id: string): number | null {
  * goes on; without one the server stays stopped (services: desired = stopped, so the cloud manager does not restart it).
  */
 export async function killServer (s: ServerEntry): Promise<{ pid: number }> {
+  const rn = remoteNodeOf(s)
+  if (rn) {
+    setDesired(s.id, 'stopped')
+    const waiting = stopping.get(s.id)?.job
+    const r = await agentRequest<{ pid: number }>(rn, 'POST', `/agent/services/${encodeURIComponent(s.id)}/kill`, {}, { timeoutMs: 30_000 })
+    for (const j of new Set([...runningJobs(s.id), ...(waiting ? [waiting] : [])])) jobLog(j, `Force stop: killed ${s.name} (pid ${r.pid}) on node ${rn.id}`)
+    pendingRestart.delete(s.id)
+    remoteOpEnded(s.id)
+    await refreshNode(rn, false, true)
+    return { pid: r.pid }
+  }
   const pid = javaPid(s.dir)
   if (!pid) throw createError({ statusCode: 409, statusMessage: `${s.name} is not running` })
   setDesired(s.id, 'stopped')
@@ -284,6 +331,14 @@ export async function killServer (s: ServerEntry): Promise<{ pid: number }> {
 
 export async function startServer (s: ServerEntry, job: Job): Promise<void> {
   setDesired(s.id, 'running')
+  const rn = remoteNodeOf(s)
+  if (rn) {
+    await refreshNode(rn, true)
+    if (pidOf(s)) { jobLog(job, `${s.name} is already running`); return }
+    await startRemote(rn, s, job)
+    pendingRestart.delete(s.id)
+    return
+  }
   if (javaPid(s.dir)) { jobLog(job, `${s.name} is already running`); return }
   if (!existsSync(join(s.dir, 'start.sh'))) throw new Error(`${s.dir}/start.sh is missing`)
   applyPendingBridge(s, job)

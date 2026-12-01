@@ -62,7 +62,7 @@ export function setupStatus () {
     bootstrapError: st.bootstrapError || null,
     bootstrapping: !!bootstrapJob,
     proxy: proxy ? { id: proxy.id, port: proxy.port, running: !!javaPid(proxy.dir), createdBySetup: !!st.proxyCreated, addresses: connectAddresses(proxy.port) } : null,
-    lobby: lobby ? { group: lobby.name, task: lobbyTask?.name || null, running: lobbyTask ? servicesOf(lobbyTask.name).filter(s => javaPid(s.dir)).length : 0 } : null,
+    lobby: lobby ? { group: lobby.name, task: lobbyTask?.name || null, running: lobbyTask ? servicesOf(lobbyTask.name).filter(s => pidOf(s)).length : 0 } : null,
     // what the dialog still has to do
     needsProxy: !proxy,
     needsLobby: !lobbyReady(),

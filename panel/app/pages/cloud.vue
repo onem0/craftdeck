@@ -57,7 +57,7 @@
           <UCard v-for="tk in data.tasks" :key="tk.name">
             <template #header>
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="font-semibold">{{ tk.name }} <span class="text-sm font-normal text-muted">{{ sw.label(tk.type) }} {{ tk.version }} · {{ tk.static ? t('cloud.static') : t('cloud.dynamic') }} · {{ tk.memory }} · {{ tk.groups.join(', ') }}</span></div>
+                <div class="font-semibold">{{ tk.name }} <span class="text-sm font-normal text-muted">{{ sw.label(tk.type) }} {{ tk.version }} · {{ tk.static ? t('cloud.static') : t('cloud.dynamic') }} · {{ tk.memory }} · {{ tk.groups.join(', ') }}<span v-if="tk.node && tk.node !== 'local'"> · {{ t('cloud.node') }} {{ tk.node }}</span></span></div>
                 <div class="flex gap-1">
                   <UBadge v-if="tk.maintenance" color="warning" variant="subtle" :label="t('cloud.maintenanceOn')" />
                   <UBadge v-if="tk.enabled === false" color="neutral" variant="subtle" :label="t('common.disabled')" />
@@ -94,13 +94,45 @@
 
         <!-- nodes -->
         <div v-if="tab === 'nodes'" class="space-y-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <UButton icon="i-lucide-plus" :label="t('nodes.add')" @click="openAddNode" />
+            <span class="text-xs text-muted">{{ t('nodes.proxyHint') }}</span>
+          </div>
           <UCard v-for="n in data.nodes" :key="n.id">
-            <template #header><div class="font-semibold">{{ n.name }} <span class="text-sm font-normal text-muted">({{ n.id }}, {{ n.address }})</span></div></template>
+            <template #header>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="font-semibold">
+                  {{ n.name }} <span class="text-sm font-normal text-muted">({{ n.id }}, {{ n.address }})</span>
+                  <UBadge v-if="!n.remote" class="ml-2" color="neutral" variant="subtle" :label="t('nodes.thisMachine')" />
+                  <UBadge v-else class="ml-2" :color="linkColor(n)" variant="subtle" :label="linkLabel(n)" />
+                </div>
+                <div v-if="n.remote" class="flex flex-wrap gap-1">
+                  <UButton size="xs" variant="soft" icon="i-lucide-download" :label="n.remote.installedAt ? t('nodes.repair') : t('nodes.install')" :loading="nodeBusy === n.id" @click="installNode(n)" />
+                  <UButton v-if="n.remote.installedAt" size="xs" color="neutral" variant="soft" icon="i-lucide-plug" :label="t('nodes.reconnect')" @click="reconnectNode(n)" />
+                  <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-key-round" :label="t('nodes.key')" @click="showKey(n)" />
+                  <UButton size="xs" color="error" variant="ghost" icon="i-lucide-trash-2" :title="t('nodes.remove')" @click="removeNode(n)" />
+                </div>
+              </div>
+            </template>
+            <div v-if="n.remote" class="mb-3 space-y-2 text-sm">
+              <div class="text-muted">SSH {{ n.remote.serviceUser || n.remote.user }}@{{ n.remote.host }}:{{ n.remote.sshPort }} · {{ n.remote.dir }}<span v-if="n.remote.hostKey"> · {{ t('nodes.hostKey') }} {{ n.remote.hostKey }}</span></div>
+              <div v-if="n.link?.host" class="text-muted">
+                {{ n.link.host.cpus }} CPUs · RAM {{ n.link.host.memAvailableMb }} / {{ n.link.host.memTotalMb }} MB {{ t('nodes.free') }}<span v-if="n.link.host.diskFreeMb !== null"> · Disk {{ (n.link.host.diskFreeMb / 1024).toFixed(1) }} GB {{ t('nodes.free') }}</span>
+                · {{ n.link.latencyMs }} ms · {{ t('nodes.agent') }} {{ n.link.agentBuild }}
+              </div>
+              <UAlert v-if="n.link?.error && n.link.status !== 'online'" color="error" variant="subtle" icon="i-lucide-circle-alert" :description="n.link.error" />
+              <UAlert v-if="!n.remote.installedAt" color="info" variant="subtle" icon="i-lucide-info" :description="t('nodes.notInstalled')" />
+            </div>
             <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <UFormField v-if="n.remote" :label="t('nodes.address')" :description="t('nodes.addressShort')"><UInput v-model="n.address" class="font-mono" /></UFormField>
+              <UFormField v-if="n.remote" :label="t('nodes.bindAddress')" :description="t('nodes.bindAddressShort')"><UInput v-model="n.bindAddress" :placeholder="n.address === '127.0.0.1' ? '127.0.0.1' : t('nodes.allInterfaces')" class="font-mono" /></UFormField>
               <UFormField :label="t('cloud.ram')" :description="`${t('cloud.usage')}: ${n.usage.usedMb} MB`"><UInput v-model.number="n.ramBudgetMb" type="number" /></UFormField>
               <UFormField :label="`${t('cloud.portRange')} (game)`"><div class="flex gap-1"><UInput v-model.number="n.portRange[0]" type="number" class="w-24" /><UInput v-model.number="n.portRange[1]" type="number" class="w-24" /></div></UFormField>
               <UFormField :label="`${t('cloud.portRange')} (RCON)`"><div class="flex gap-1"><UInput v-model.number="n.rconPortRange[0]" type="number" class="w-24" /><UInput v-model.number="n.rconPortRange[1]" type="number" class="w-24" /></div></UFormField>
               <UFormField :label="`max ${t('cloud.services')}`" :description="`${t('cloud.usage')}: ${n.usage.services}`"><UInput v-model.number="n.maxServices" type="number" /></UFormField>
+            </div>
+            <div v-if="nodeLog[n.id]?.length" class="mt-3 max-h-64 overflow-auto rounded border border-default bg-elevated/50 p-2 font-mono text-xs">
+              <div v-for="(l, i) in nodeLog[n.id]" :key="i">{{ l }}</div>
             </div>
             <template #footer><UButton size="sm" icon="i-lucide-save" :label="t('common.save')" @click="saveNode(n)" /></template>
           </UCard>
@@ -141,6 +173,53 @@
       </div>
       <div v-else class="text-muted">{{ error || t('common.loading') }}</div>
 
+      <!-- new remote node -->
+      <UModal v-model:open="addNode.open" :title="t('nodes.add')" :ui="{ content: 'max-w-2xl' }">
+        <template #body>
+          <div v-if="!addNode.created" class="space-y-3">
+            <div class="grid gap-2 sm:grid-cols-3">
+              <UFormField :label="t('nodes.id')"><UInput v-model="addNode.model.id" placeholder="contabo" class="font-mono" /></UFormField>
+              <UFormField :label="t('nodes.host')" class="sm:col-span-2"><UInput v-model="addNode.model.host" placeholder="203.0.113.7" class="font-mono" /></UFormField>
+              <UFormField :label="t('nodes.sshPort')"><UInput v-model.number="addNode.model.sshPort" type="number" /></UFormField>
+              <UFormField :label="t('nodes.user')" class="sm:col-span-2" :description="t('nodes.userHint')"><UInput v-model="addNode.model.user" class="font-mono" /></UFormField>
+              <UFormField :label="t('nodes.address')" class="sm:col-span-3" :description="t('nodes.addressHint')"><UInput v-model="addNode.model.address" :placeholder="addNode.model.host" class="font-mono" /></UFormField>
+              <UFormField :label="t('nodes.ram')"><UInput v-model.number="addNode.model.ramBudgetMb" type="number" /></UFormField>
+              <UFormField :label="t('nodes.dir')" class="sm:col-span-2"><UInput v-model="addNode.model.dir" class="font-mono" /></UFormField>
+            </div>
+          </div>
+          <div v-else class="space-y-3 text-sm">
+            <div>{{ t('nodes.step1', { user: addNode.created.remote.user }) }}</div>
+            <div class="flex items-start gap-2">
+              <pre class="flex-1 overflow-x-auto whitespace-pre-wrap break-all rounded border border-default bg-elevated/50 p-2 font-mono text-xs">{{ addNode.created.authorize }}</pre>
+              <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-copy" @click="copy(addNode.created.authorize)" />
+            </div>
+            <div>{{ t('nodes.step2') }}</div>
+            <div v-if="nodeLog[addNode.created.id]?.length" class="max-h-64 overflow-auto rounded border border-default bg-elevated/50 p-2 font-mono text-xs">
+              <div v-for="(l, i) in nodeLog[addNode.created.id]" :key="i">{{ l }}</div>
+            </div>
+          </div>
+        </template>
+        <template #footer>
+          <div class="flex w-full justify-end gap-2">
+            <UButton color="neutral" variant="ghost" :label="t('common.close')" @click="addNode.open = false" />
+            <UButton v-if="!addNode.created" :label="t('common.create')" :loading="saving" :disabled="!addNode.model.id || !addNode.model.host" @click="createNode" />
+            <UButton v-else icon="i-lucide-download" :label="t('nodes.install')" :loading="nodeBusy === addNode.created.id" @click="installNode(addNode.created)" />
+          </div>
+        </template>
+      </UModal>
+
+      <UModal v-model:open="keyDialog.open" :title="`${t('nodes.key')} – ${keyDialog.id}`" :ui="{ content: 'max-w-2xl' }">
+        <template #body>
+          <div class="space-y-2 text-sm">
+            <div>{{ t('nodes.step1', { user: keyDialog.user }) }}</div>
+            <div class="flex items-start gap-2">
+              <pre class="flex-1 overflow-x-auto whitespace-pre-wrap break-all rounded border border-default bg-elevated/50 p-2 font-mono text-xs">{{ keyDialog.authorize || '–' }}</pre>
+              <UButton v-if="keyDialog.authorize" size="xs" color="neutral" variant="soft" icon="i-lucide-copy" @click="copy(keyDialog.authorize)" />
+            </div>
+          </div>
+        </template>
+      </UModal>
+
       <!-- task / group editor -->
       <UModal v-model:open="editor.open" :title="editor.title" :ui="{ content: 'max-w-3xl' }">
         <template #body>
@@ -156,6 +235,7 @@
                 <UFormField :label="t('cloud.memory')" :error="memoryProblem(editor.model.memory) ? t('wizard.memoryInvalid') : undefined"><UInput v-model="editor.model.memory" placeholder="1G" /></UFormField>
                 <UFormField :label="t('cloud.min')"><UInput v-model.number="editor.model.minServices" type="number" /></UFormField>
                 <UFormField :label="t('cloud.max')"><UInput v-model.number="editor.model.maxServices" type="number" /></UFormField>
+                <UFormField :label="t('cloud.node_')"><USelect v-model="editor.model.node" :items="nodeItems" class="w-full" /></UFormField>
               </div>
               <UFormField :label="t('cloud.groups')"><UInput v-model="editor.groupsText" placeholder="lobby" /></UFormField>
               <UFormField :label="t('cloud.templatesOf')"><UInput v-model="editor.templatesText" placeholder="global/paper, lobby/default" class="w-full font-mono" /></UFormField>
@@ -226,7 +306,7 @@ const busy = ref('')
 const fbKey = ref(0)
 async function loadTemplates () { templates.value = await get('/cloud/templates').catch(() => []) }
 onMounted(async () => { servers.value = await get('/servers').catch(() => []); await loadTemplates() })
-function stateColor (s: string) { return s === 'running' ? 'success' : s === 'starting' || s === 'prepared' ? 'info' : s === 'crashed' ? 'error' : s === 'stopping' ? 'warning' : 'neutral' }
+function stateColor (s: string) { return s === 'running' ? 'success' : s === 'starting' || s === 'prepared' ? 'info' : s === 'crashed' ? 'error' : s === 'stopping' || s === 'unreachable' ? 'warning' : 'neutral' }
 async function setMaintenance (v: boolean) { await put('/cloud/maintenance', { enabled: v }).catch(() => {}); await refresh() }
 async function svc (s: any, action: string) {
   if (action === 'delete' && !confirm(t('cloud.deleteConfirm', { name: s.id }))) return
@@ -247,8 +327,56 @@ async function forceStop (s: any) {
 }
 async function taskAction (tk: any, action: string) { try { await waitJob(await post(`/cloud/tasks/${tk.name}/${action}`)) } catch {} await refresh() }
 async function saveNode (n: any) {
-  try { await put(`/cloud/nodes/${n.id}`, { ramBudgetMb: n.ramBudgetMb, portRange: n.portRange, rconPortRange: n.rconPortRange, maxServices: n.maxServices }); toast.add({ title: t('common.saved'), color: 'success' }) } catch {}
+  const b: any = { ramBudgetMb: n.ramBudgetMb, portRange: n.portRange, rconPortRange: n.rconPortRange, maxServices: n.maxServices }
+  if (n.remote) { b.address = n.address; b.bindAddress = n.bindAddress || null }
+  try { await put(`/cloud/nodes/${n.id}`, b); toast.add({ title: t('common.saved'), color: 'success' }) } catch {}
   await refresh()
+}
+
+// ---------------------------------------------------------------- remote nodes
+const nodeBusy = ref('')
+const nodeLog = reactive<Record<string, string[]>>({})
+const addNode = reactive<any>({ open: false, created: null, model: {} })
+const keyDialog = reactive<any>({ open: false, id: '', user: '', authorize: '' })
+function linkColor (n: any) { const s = n.remote?.installedAt ? n.link?.status : 'notInstalled'; return s === 'online' ? 'success' : s === 'connecting' ? 'info' : s === 'notInstalled' ? 'neutral' : 'error' }
+function linkLabel (n: any) { return t(`nodes.status.${n.remote?.installedAt ? n.link?.status || 'offline' : 'notInstalled'}`) }
+function openAddNode () {
+  Object.assign(addNode, { open: true, created: null, model: { id: '', host: '', sshPort: 22, user: 'root', address: '', ramBudgetMb: 4096, dir: '~/craftdeck-node' } })
+}
+async function createNode () {
+  saving.value = true
+  try {
+    const m = { ...addNode.model }
+    if (!m.address) delete m.address
+    addNode.created = await post('/cloud/nodes', m)
+    await refresh()
+  } catch {} finally { saving.value = false }
+}
+async function installNode (n: any) {
+  nodeBusy.value = n.id
+  nodeLog[n.id] = []
+  try {
+    const job = await post(`/cloud/nodes/${n.id}/install`)
+    await waitJob(job, lines => { nodeLog[n.id]!.push(...lines) })
+  } catch {} finally { nodeBusy.value = ''; await refresh() }
+}
+async function reconnectNode (n: any) { try { await post(`/cloud/nodes/${n.id}/reconnect`) } catch {} await refresh() }
+async function showKey (n: any) {
+  try {
+    const d = await get(`/cloud/nodes/${n.id}`)
+    Object.assign(keyDialog, { open: true, id: n.id, user: n.remote.user, authorize: d.authorize })
+  } catch {}
+}
+async function removeNode (n: any) {
+  if (!confirm(t('nodes.removeConfirm', { id: n.id }))) return
+  try {
+    const r = await del(`/cloud/nodes/${n.id}`, { uninstall: true })
+    if (r?.id) await waitJob(r)
+  } catch {}
+  await refresh()
+}
+async function copy (text: string) {
+  try { await navigator.clipboard.writeText(text); toast.add({ title: t('nodes.copied'), color: 'success' }) } catch {}
 }
 async function copyDialog (s: any) {
   const ref = prompt(`${t('cloud.copyToTemplate')} (group/name)`, templates.value[0]?.ref || '')
@@ -293,13 +421,16 @@ watch(() => editor.open && editor.kind === 'task' ? editor.model.type : null, as
   if (!editor.existing && editor.model.type === type && taskVersions.value.length && !taskVersions.value.includes(editor.model.version)) editor.model.version = taskVersions.value[0]
 })
 const saving = ref(false)
+// the panel machine and the installed remote nodes
+const nodeItems = computed(() => (data.value?.nodes || []).filter((n: any) => !n.remote || n.remote.installedAt).map((n: any) => ({ label: n.remote ? (n.name === n.id ? n.id : `${n.name} (${n.id})`) : `${n.name} (${t('nodes.thisMachine')})`, value: n.id })))
 function editTask (tk: any) {
-  const m = tk ? JSON.parse(JSON.stringify(tk)) : { name: '', type: 'paper', version: '', memory: '1G', minServices: 1, maxServices: 1, static: false, enabled: true, autostart: false, maintenance: false, groups: [], templates: [] }
+  const m = tk ? JSON.parse(JSON.stringify(tk)) : { name: '', type: 'paper', version: '', memory: '1G', minServices: 1, maxServices: 1, static: false, enabled: true, autostart: false, maintenance: false, groups: [], templates: [], node: 'local' }
+  m.node ||= 'local'
   delete m.services
   m.restart ||= {}
   m.autoscale ||= { enabled: false, playersPerService: 20, scaleUpAt: 0.8, scaleDownAfterMinutes: 5 }
   Object.assign(editor, { open: true, kind: 'task', existing: tk, model: m, eula: false, groupsText: m.groups.join(', '), templatesText: m.templates.join(', '), title: tk ? tk.name : t('cloud.newTask') })
-  editor.json = JSON.stringify({ properties: m.properties || {}, env: m.env || {}, envFiles: m.envFiles || [], jvmFlags: m.jvmFlags || [], priority: m.priority || {}, deployments: m.deployments || [], staticDir: m.staticDir, staticServiceId: m.staticServiceId, node: m.node || 'local', startOrder: m.startOrder ?? 100 }, null, 2)
+  editor.json = JSON.stringify({ properties: m.properties || {}, env: m.env || {}, envFiles: m.envFiles || [], jvmFlags: m.jvmFlags || [], priority: m.priority || {}, deployments: m.deployments || [], staticDir: m.staticDir, staticServiceId: m.staticServiceId, startOrder: m.startOrder ?? 100 }, null, 2)
 }
 function editGroup (g: any) {
   const m = g ? JSON.parse(JSON.stringify(g)) : { name: '', templates: [], fallback: false, maintenance: false }

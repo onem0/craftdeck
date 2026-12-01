@@ -5,6 +5,23 @@ import { readFileSync } from 'node:fs'
 
 export default defineNitroPlugin(() => {
   const smoke = process.env.CRAFTDECK_SMOKE === '1'
+  if (IS_AGENT) {
+    // a node agent: the panel decides everything – no manager, scheduler, updater, setup or autostart here
+    try {
+      ensureHome()
+      useDb()
+      getConfig()
+      agentToken()
+      const removed = agentCleanup().removed
+      if (removed.length) console.log(`[craftdeck] removed leftovers: ${removed.join(', ')}`)
+      markStartup(true)
+      console.log(`[craftdeck] node agent ${buildInfo().id} ready – home ${CRAFTDECK_HOME}`)
+    } catch (e: any) {
+      markStartup(false, e?.message || String(e))
+      console.error('[craftdeck] node agent startup failed', e)
+    }
+    return
+  }
   try {
     ensureHome()
     useDb()
@@ -13,6 +30,7 @@ export default defineNitroPlugin(() => {
     if (!smoke) {
       recordUpdateResult()
       startScheduler()
+      startNodeLinks()
       startCloudManager()
       startUpdateTimer()
       bootstrapOnStart()

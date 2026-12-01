@@ -33,14 +33,15 @@ function bridgeJarsIn (dir: string, platform: BridgePlatform | null): string[] {
 export function bridgeState (s: ServerEntry): BridgeState {
   const platform = platformOf(s)
   const shipped = platform ? shippedBridge(platform) : null
-  const jars = bridgeJarsIn(s.dir, platform)
-  const jar = jars.sort().pop() || null
-  const fp = jar ? jarFingerprint(join(s.dir, 'plugins', jar)) : null
+  // a service on a remote node: its agent reports the bridge jar (same program version, same shipped bridge)
+  const rb = isRemote(s) ? remoteService(s)?.bridge : null
+  const jar = rb ? rb.jar : bridgeJarsIn(s.dir, platform).sort().pop() || null
+  const fp = rb ? rb.fingerprint : jar ? jarFingerprint(join(s.dir, 'plugins', jar)) : null
   let state: BridgeState['state'] = 'missing'
   if (jar) state = !shipped?.fingerprint ? 'unknown' : fp === shipped.fingerprint ? 'current' : 'outdated'
   return {
     service: s.id, name: s.name, type: s.type, task: s.task || null, dynamic: !!s.dynamic,
-    running: !!javaPid(s.dir), players: s.type === 'velocity' ? 0 : playersOnService(s.id),
+    running: !!pidOf(s), players: s.type === 'velocity' ? 0 : playersOnService(s.id),
     jar, fingerprint: fp, shipped: shipped?.fingerprint || null, state, onRestart: !!s.bridgeOnRestart
   }
 }
@@ -48,7 +49,7 @@ export function bridgeState (s: ServerEntry): BridgeState {
 /** All services that run (or should run) a bridge: everything that belongs to the cloud or has a bridge jar. */
 export function bridgeStates (): BridgeState[] {
   return getConfig().servers
-    .filter(s => platformOf(s) && existsSync(s.dir) && (s.task || bridgeJarsIn(s.dir, platformOf(s)).length))
+    .filter(s => platformOf(s) && (isRemote(s) ? !!remoteService(s)?.exists : existsSync(s.dir) && (s.task || bridgeJarsIn(s.dir, platformOf(s)).length)))
     .map(bridgeState)
 }
 
@@ -76,6 +77,7 @@ export function installBridge (dir: string, platform: BridgePlatform, backupId: 
 /** Called before a server starts: swaps the bridge if the admin asked for it ("on next restart"). */
 export function applyPendingBridge (s: ServerEntry, job: Job): void {
   if (!s.bridgeOnRestart) return
+  if (isRemote(s)) return // its agent swaps it when it starts the service (startRemote)
   if (javaPid(s.dir)) return
   const platform = platformOf(s)
   if (platform) installBridge(s.dir, platform, s.id, job)
@@ -94,7 +96,11 @@ export async function updateBridgeNow (s: ServerEntry, job: Job, warnSeconds?: n
   if (s.dynamic) return rollingReplace(s.task!, job, warnSeconds, [s.id])
   setBridgeOnRestart(s.id, true)
   const fresh = getServer(s.id)
-  if (!javaPid(fresh.dir)) {
+  if (isRemote(fresh) && !pidOf(fresh)) {
+    jobLog(job, `${s.name} is not running – its node puts the new bridge in place at its next start`)
+    return
+  }
+  if (!pidOf(fresh)) {
     applyPendingBridge(fresh, job)
     jobLog(job, `${s.name} is not running – the new bridge is in place for its next start`)
     return

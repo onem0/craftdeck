@@ -6,6 +6,30 @@ const CSRF_EXEMPT = [/^\/api\/v1\/auth\/status$/, /^\/api\/v1\/events$/, /^\/api
   /^\/api\/v1\/cloud\/templates\/[\w.-]+\/[\w.-]+\/download$/]
 
 export default defineEventHandler((event) => {
+  // a node agent (remote machine): only the panel, through its SSH tunnel to 127.0.0.1, with the agent token
+  if (IS_AGENT) {
+    const ip = normaliseIp(event.node.req.socket.remoteAddress || '')
+    if (ip !== '127.0.0.1' && ip !== '::1') throw createError({ statusCode: 403, statusMessage: 'Forbidden' })
+    const auth = getHeader(event, 'authorization')
+    if (!auth?.startsWith('Bearer ') || !safeEqual(auth.slice(7).trim(), agentToken())) throw createError({ statusCode: 401, statusMessage: 'Agent token required' })
+    if (!event.path.startsWith('/api/')) throw createError({ statusCode: 404, statusMessage: 'Not found' })
+    event.context.craftdeck = { source: 'node', ip: 'panel' }
+    return
+  }
+  // the services of a remote node, through the node's SSH tunnel: the SDK and nothing else
+  const tunnelNode = (event.node.req as any).craftdeckNode as string | undefined
+  if (tunnelNode) {
+    const path = event.path.split('?')[0]!
+    const auth = getHeader(event, 'authorization')
+    if (!path.startsWith('/api/v1/sdk/') || !auth?.startsWith('Bearer ')) throw createError({ statusCode: 403, statusMessage: `Only the SDK is reachable from node ${tunnelNode}` })
+    const service = serviceForToken(auth.slice(7).trim())
+    if (!service) throw createError({ statusCode: 401, statusMessage: 'Invalid service token' })
+    if (getConfig().servers.find(s => s.id === service)?.node !== tunnelNode) throw createError({ statusCode: 403, statusMessage: `${service} does not run on node ${tunnelNode}` })
+    event.context.craftdeck = { source: 'service', ip: `node:${tunnelNode}` }
+    event.context.craftdeckService = service
+    touch(service)
+    return
+  }
   const ip = normaliseIp(getRequestIP(event) || event.node.req.socket.remoteAddress || '')
   if (!ipAllowed(ip)) {
     throw createError({ statusCode: 403, statusMessage: 'Forbidden (address not allowed)' })

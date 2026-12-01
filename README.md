@@ -45,6 +45,10 @@ reload.
   vanilla (its own server) – see [server software](docs/concepts.md#server-software). Shared jar cache (every jar
   checked against the hash its project publishes) and a shared Paperclip/Fabric runtime per build – a new service
   starts in seconds.
+- **Remote nodes** – more machines for services (a VPS, another Pi): the panel installs its agent over SSH (own key,
+  pinned host key, a `craftdeck` user, Java/Node.js if missing) and runs their services like local ones – templates
+  by rsync, jars downloaded on the node, console/files/plugins/worlds in the panel, restart policies and autoscaling;
+  the proxy reaches them directly. A node only reaches the SDK of the panel, never its API ([docs/nodes.md](docs/nodes.md)).
 - **Restart policies** like CloudNet – `always` / `on-crash` / `never`, delay, maximum restarts per time window,
   behaviour in maintenance; per group, task and service. Dynamic services are replaced by fresh ones, static ones
   restarted. Deliberate stops are always respected.
@@ -127,6 +131,7 @@ See [docs/updates.md](docs/updates.md).
 - [Concepts](docs/concepts.md) – nodes, templates, groups, tasks, services, restart policies, autoscaling, bridge,
   comparison with CloudNet, trust model
 - [Quickstart](docs/quickstart.md) – a network from scratch, or adopt existing servers
+- [Remote nodes](docs/nodes.md) – more machines for services: installation over SSH, network and firewall, security
 - [Plugin SDK](docs/sdk.md) – settings API, actions, status, kv, events, connect guards
 - [Permissions](docs/permissions.md) – LuckPerms on every service, storage, groups/players/nodes, check across services
 - [Proxy](docs/proxy.md) – server list texts and icons with conditions, tab list, maintenance, placeholders

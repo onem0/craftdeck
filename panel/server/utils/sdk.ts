@@ -13,19 +13,22 @@ function hash (t: string): string {
   return createHash('sha256').update(t).digest('hex')
 }
 
-/** Writes .craftdeck/service.json (mode 600) into a service folder with a new token. */
-export function provisionService (s: ServerEntry): void {
-  if (!existsSync(s.dir)) return
+/** A new SDK token for a service (only its hash is stored); the token goes into the service's service.json. */
+export function issueServiceToken (s: ServerEntry): string {
   const token = randomBytes(32).toString('base64url')
   useDb().prepare('INSERT INTO service_tokens(service, hash, created) VALUES(?,?,?) ON CONFLICT(service) DO UPDATE SET hash = excluded.hash, created = excluded.created')
     .run(s.id, hash(token), new Date().toISOString())
+  return token
+}
+
+/** .craftdeck/service.json (mode 600): identity, SDK address and token of a service – read by the bridge plugin. */
+export function writeServiceJson (s: ServerEntry, token: string, api: string): void {
   const task = s.task ? cloud().tasks.find(t => t.name === s.task) : undefined
   const dir = join(s.dir, '.craftdeck')
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   try { chmodSync(dir, 0o700) } catch {}
-  const port = getConfig().panel.port
   writeFileSync(join(dir, 'service.json'), JSON.stringify({
-    api: `http://127.0.0.1:${port}`,
+    api,
     service: s.id,
     task: s.task || '',
     groups: task?.groups || (s.group ? [s.group] : []),
@@ -33,6 +36,12 @@ export function provisionService (s: ServerEntry): void {
     token
   }, null, 2) + '\n', { mode: 0o600 })
   chmodSync(join(dir, 'service.json'), 0o600)
+}
+
+/** Writes .craftdeck/service.json (mode 600) into a service folder on this machine with a new token. */
+export function provisionService (s: ServerEntry): void {
+  if (isRemote(s) || !existsSync(s.dir)) return // remote services get their token with the start (agent)
+  writeServiceJson(s, issueServiceToken(s), `http://127.0.0.1:${getConfig().panel.port}`)
 }
 
 export function revokeService (id: string): void {

@@ -58,9 +58,33 @@ export interface NodeEntry {
   portRange: [number, number] // game ports of dynamic services
   rconPortRange: [number, number]
   maxServices: number
-  servicesDir: string // folders of dynamic (tmp/) and static (static/) services
-  remote?: { url: string; tokenFile: string } // node agent (see docs/concepts.md) – not used for "local"
+  servicesDir: string // folders of dynamic (tmp/) and static (static/) services – on a remote node: a path on that machine
+  remote?: RemoteNode // another machine with the craftdeck node agent (docs/nodes.md) – never set for "local"
+  bindAddress?: string // server-ip of services behind the proxy (default: 127.0.0.1 when address is 127.0.0.1, else all interfaces)
   tmuxPrefix?: string // tmux sessions of services are "<prefix>-<id>" (default "cd", plus a hash of CRAFTDECK_HOME if it is not ~/.craftdeck)
+}
+
+/**
+ * A remote node: the panel reaches it over SSH. One SSH connection per node carries the agent API (a socket of the
+ * panel → 127.0.0.1:agentPort on the node), the SDK of its services (127.0.0.1:sdkPort on the node → the panel) and
+ * the LuckPerms database (127.0.0.1:dbPort on the node → the database of the panel machine).
+ */
+export interface RemoteNode {
+  host: string // SSH host name or IP
+  sshPort: number
+  user: string // SSH user for the installation (e.g. root – a "craftdeck" user is created then)
+  serviceUser?: string // user the agent and the services run as on the node (set by the installation)
+  keyFile: string // private key of the panel for this node (made by the panel: nodes/<id>/id_ed25519)
+  dir: string // agent folder on the node (program, config, templates, cache, services), absolute after the installation
+  agentPort: number
+  sdkPort: number
+  dbPort: number
+  java?: number // Java major version for the services (default 25; installed into the node folder when the machine has none)
+  nodeBin?: string // Node.js the agent runs with (set by the installation)
+  javaHome?: string | null // Java the installation put into the node folder (null: the machine's own)
+  hostKey?: string // SHA256 fingerprint of the node's SSH host key, pinned at the first connection
+  installedAt?: string
+  build?: string // craftdeck build the agent runs
 }
 
 export interface GroupEntry {
@@ -171,6 +195,7 @@ export interface PanelConfig {
   permissions?: PermissionsConfig
   setup?: SetupState
   mcp: { enabled: boolean } // MCP server at /mcp (tokens and their permissions are in the database)
+  agent?: { sdkApi: string } // only on a node agent (CRAFTDECK_ROLE=agent): set by the panel
   integrations: {
   }
   network: {

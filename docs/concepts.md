@@ -22,7 +22,7 @@ countdowns, permissions and so on are plugins that talk to the cloud through the
 
 | Term | Meaning |
 |---|---|
-| **Node** | A machine that runs services. It has a RAM budget (the sum of `-Xmx` of its services may not exceed it), a game port range and an RCON port range for dynamic services, a maximum service count and a services folder. Today the node is the machine the panel runs on (`local`); the data model already has an `address` and a `remote` field for node agents. |
+| **Node** | A machine that runs services. It has a RAM budget (the sum of `-Xmx` of its services may not exceed it), a game port range and an RCON port range for dynamic services, a maximum service count and a services folder. The machine of the panel is the node `local`; further machines are [remote nodes](nodes.md) with a craftdeck agent that the panel installs and controls over SSH. |
 | **Template** | A folder `~/.craftdeck/templates/<group>/<name>/` with files that are copied into a service before it starts (plugins, configs, a world). Templates are applied in order; later ones overwrite earlier ones. They can be created from a running server, edited in the panel (file browser, ZIP upload, world upload with checks, Modrinth install) and never contain secrets (`*.env`, `forwarding.secret`, `.craftdeck/` are excluded when copying and refused when uploading). |
 | **Group** | A set of tasks that share templates, JVM flags, `server.properties` overrides, environment variables and a default restart policy. A group can be a **fallback** group: players join it first and land on it when they are kicked from elsewhere. Group names are what the proxy and plugins use (`group:lobby`). |
 | **Task** | The recipe for services: type (the [server software](#server-software): `paper`, `purpur`, `folia`, `fabric`, `vanilla`, `velocity`), version and build, memory, groups (the first is the main group), templates, min/max services, start order, restart policy, autoscaling, environment, maintenance flag. |
@@ -136,7 +136,7 @@ and swaps them without surprises (see [updates](updates.md#bridges)).
 
 | | CloudNet v4 | craftdeck |
 |---|---|---|
-| Nodes / cluster | many nodes, cluster sync | one node (the panel machine); remote node agents are prepared in the data model, not implemented |
+| Nodes / cluster | many nodes, cluster sync | the panel machine plus [remote nodes](nodes.md): agents installed and controlled over SSH by the one panel (no cluster of equal heads) |
 | Templates, groups, tasks, static/dynamic services | yes | yes (same ideas, plain folders on disk) |
 | Restart behaviour | auto-delete-on-stop, static restart | explicit restart policies with limits, per group/task/service |
 | Autoscaling | smart module | built in (players per service, scale up/down thresholds) |
@@ -168,5 +168,7 @@ and swaps them without surprises (see [updates](updates.md#bridges)).
   of that task (`lobby-1`, `lobby-2`, …) may run it. A service of another task that registers the same id is refused
   – it cannot replace the schema or actions, report status or change settings of that module – until an admin adds
   its task as a provider (panel → module page → Allow, or `craftdeck module providers <id> task:A task:B`).
+- **Remote nodes** reach the panel only through their SSH tunnel and only with the tokens of their own services on
+  `/api/v1/sdk/*` – a node cannot administer the cloud ([nodes](nodes.md#security)).
 - Plugins on a service run with the rights of that service. Install only plugins you trust on services that share a
   node – they can read the service's token and act as that service.

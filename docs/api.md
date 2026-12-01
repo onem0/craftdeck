@@ -23,6 +23,8 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 - Live data: `GET /api/v1/events?stream=1` (network events) and `GET /api/v1/servers/:id/console/stream` are
   server-sent event streams.
 - `GET /api/v1/routes` returns this list.
+- Server routes of a service on a [remote node](nodes.md) (`/servers/:id/files`, `…/plugins`, `…/worlds`, logs,
+  console stream …) are answered by that node's agent; the panel passes them on, also jobs and streams.
 
 | Method | Path | Description |
 |---|---|---|
@@ -106,8 +108,15 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `DELETE` | `/api/v1/automation/:rule` | Delete a rule |
 | `GET` | `/api/v1/cloud` | Cloud overview: nodes (RAM use), groups, tasks, services with state and players, recent events |
 | `PUT` | `/api/v1/cloud/maintenance` | Network maintenance flag on/off (body: enabled) – pushed to all services; enforced by a plugin (e.g. a maintenance module) |
-| `GET` | `/api/v1/cloud/nodes` | Nodes with RAM budget and use |
-| `PUT` | `/api/v1/cloud/nodes/:id` | Change a node (body: name, address, ramBudgetMb, portRange, rconPortRange, maxServices, servicesDir, tmuxPrefix) |
+| `GET` | `/api/v1/cloud/nodes` | Nodes with RAM budget and use, connection of remote nodes |
+| `PUT` | `/api/v1/cloud/nodes/:id` | Change a node (body: name, address, bindAddress, ramBudgetMb, portRange, rconPortRange, maxServices, servicesDir, tmuxPrefix; remote nodes: remote {host, sshPort, user, keyFile}) |
+| `POST` | `/api/v1/cloud/nodes` | Add a remote node (body: id, host, sshPort, user (root: a user "craftdeck" is created), address (for the proxy), name, ramBudgetMb, portRange, rconPortRange, maxServices, dir, keyFile, bindAddress) – then put the public key on the node and install it |
+| `GET` | `/api/v1/cloud/nodes/:id` | One node: settings, RAM use, connection, public key of the panel for it |
+| `POST` | `/api/v1/cloud/nodes/:id/install` | Install or repair the craftdeck agent on a remote node over SSH (job) – running services are not touched |
+| `POST` | `/api/v1/cloud/nodes/:id/update` | Give a remote node the program version of the panel (job; happens on its own after a panel update) |
+| `POST` | `/api/v1/cloud/nodes/:id/reconnect` | Open the SSH connection of a remote node again now |
+| `POST` | `/api/v1/cloud/nodes/:id/reset-host-key` | Forget the pinned SSH host key of a remote node (after it was reinstalled) – the next connection pins the new one |
+| `DELETE` | `/api/v1/cloud/nodes/:id` | Remove a remote node (no tasks or services on it; body: uninstall – also stop and remove its agent, the folder on the node stays) |
 | `GET` | `/api/v1/cloud/groups` | Groups |
 | `POST` | `/api/v1/cloud/groups` | Create a group (body: name, templates, jvmFlags, properties, fallback, maintenance, env, restart) |
 | `PUT` | `/api/v1/cloud/groups/:name` | Change a group (same fields as create) |

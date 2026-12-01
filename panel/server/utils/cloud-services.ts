@@ -9,9 +9,9 @@ import { homedir } from 'node:os'
 export const serviceOps = new Set<string>()
 /** Transient states the process alone does not show. */
 const transient = new Map<string, { state: ServiceState; since: number }>()
-const reservedPorts = new Set<number>()
+const reservedPorts = new Map<string, Set<number>>() // node -> ports of services being prepared
 
-export type ServiceState = 'prepared' | 'starting' | 'running' | 'stopping' | 'stopped' | 'crashed'
+export type ServiceState = 'prepared' | 'starting' | 'running' | 'stopping' | 'stopped' | 'crashed' | 'unreachable'
 
 export function setTransient (id: string, state: ServiceState | null): void {
   if (state) transient.set(id, { state, since: Date.now() })
@@ -20,22 +20,27 @@ export function setTransient (id: string, state: ServiceState | null): void {
 
 export function serviceState (s: ServerEntry): ServiceState {
   const t = transient.get(s.id)
-  const pid = javaPid(s.dir)
+  // a remote node the panel cannot reach: its services are neither running nor stopped as far as the panel knows
+  if (!serverKnown(s)) return t?.state === 'prepared' || t?.state === 'starting' ? t.state : 'unreachable'
+  const pid = pidOf(s)
   if (t?.state === 'stopping' && pid) return 'stopping'
-  if (pid) return isListening(s.port) ? 'running' : 'starting'
+  if (pid) return readyOf(s) ? 'running' : 'starting'
   if (t?.state === 'prepared' || t?.state === 'starting') return t.state
   if (t?.state === 'crashed') return 'crashed'
   return 'stopped'
 }
 
-function usedPorts (): Set<number> {
-  const used = new Set<number>(listeningPorts().map(p => p.port))
+/** Ports in use on a node: listening ports of that machine, ports of the servers registered there, reserved ones. */
+function usedPorts (node: NodeEntry): Set<number> {
+  const remote = !!node.remote
+  const used = new Set<number>(remote ? remotePorts(node.id) : listeningPorts().map(p => p.port))
   for (const e of getConfig().servers) {
+    if (remote !== isRemote(e) || (remote && e.node !== node.id)) continue
     used.add(e.port)
     if (e.rconPort) used.add(e.rconPort)
-    if (isGameServer(e) && existsSync(e.dir)) used.add(Number(readProperties(e.dir)['rcon.port'] || 0))
+    if (!remote && isGameServer(e) && existsSync(e.dir)) used.add(Number(readProperties(e.dir)['rcon.port'] || 0))
   }
-  for (const p of reservedPorts) used.add(p)
+  for (const p of reservedPorts.get(node.id) || []) used.add(p)
   return used
 }
 
@@ -55,9 +60,10 @@ function nextId (task: TaskEntry): { id: string; index: number } {
  * tmux session of a service: "<tmuxPrefix>-<id>" when the node sets a prefix, otherwise "cd-<id>" for the default home
  * and "cd<hash>-<id>" for other homes (several nodes on one machine never share session names).
  */
-export function tmuxName (id: string): string {
-  const prefix = cloud().nodes[0]?.tmuxPrefix
+export function tmuxName (id: string, node: NodeEntry = localNode()): string {
+  const prefix = node?.tmuxPrefix
   if (prefix && /^[a-z0-9][a-z0-9_-]{0,15}$/i.test(prefix)) return `${prefix}-${id}`
+  if (node?.remote) return `cd-${id}`
   const def = join(homedir(), '.craftdeck')
   if (CRAFTDECK_HOME === def) return `cd-${id}`
   return `cd${createHash('sha1').update(CRAFTDECK_HOME).digest('hex').slice(0, 4)}-${id}`
@@ -70,9 +76,9 @@ export function nodeUsageMb (nodeId: string): { usedMb: number; services: number
   for (const s of getConfig().servers) {
     if ((s.node || 'local') !== nodeId) continue
     const t = s.task ? tasks.find(x => x.name === s.task) : undefined
-    const mem = memoryMb(readJvm(s.dir)?.xmx || t?.memory || null)
+    const mem = memoryMb(jvmOf(s)?.xmx || t?.memory || null)
     if (!s.task) { usedMb += mem; continue } // a plain registered server (no task) counts as reserved
-    if (!s.dynamic || s.desired === 'running' || javaPid(s.dir)) { usedMb += mem; services++ }
+    if (!s.dynamic || s.desired === 'running' || pidOf(s)) { usedMb += mem; services++ }
   }
   return { usedMb, services }
 }
@@ -100,8 +106,8 @@ export function forwardingEnv (type: ServerType, secretFile: string): string[] {
   }
 }
 
-function writeStartSh (s: ServerEntry, task: TaskEntry, _group: GroupEntry | undefined): void {
-  const proxy = proxyServer()
+/** start.sh of a service, written from its task before every start (here or on the node agent). */
+export function refreshStartSh (s: ServerEntry, task: TaskEntry): void {
   const sw = software(task.type)
   const groups = task.groups.map(g => cloud().groups.find(x => x.name === g)).filter(Boolean) as GroupEntry[]
   const flags = [...new Set([...groups.flatMap(g => g.jvmFlags), ...task.jvmFlags])]
@@ -113,8 +119,12 @@ function writeStartSh (s: ServerEntry, task: TaskEntry, _group: GroupEntry | und
     '[ -f .craftdeck/env ] && { set -a; . ./.craftdeck/env; set +a; }',
     `export CRAFTDECK_SERVICE=${shq(s.id)} CRAFTDECK_TASK=${shq(task.name)} CRAFTDECK_GROUP=${shq(groups[0]?.name || '')} CRAFTDECK_NODE=${shq(task.node)}`
   ]
-  // the proxy's modern forwarding secret
-  if (proxy) lines.push(...forwardingEnv(task.type, proxySecretFile(proxy)))
+  // the proxy's modern forwarding secret (on a remote node: the copy the panel sent to its agent)
+  const proxy = IS_AGENT ? null : proxyServer()
+  const secret = IS_AGENT ? agentForwardingSecretFile() : proxy ? proxySecretFile(proxy) : null
+  if (secret) lines.push(...forwardingEnv(task.type, secret))
+  // a node agent may bring its own Java (installed with the node)
+  if (IS_AGENT && process.env.CRAFTDECK_JAVA_HOME && /^\/[\w./-]+$/.test(process.env.CRAFTDECK_JAVA_HOME)) lines.push(`export PATH=${shq(process.env.CRAFTDECK_JAVA_HOME + '/bin')}:"$PATH"`)
   const env = { ...Object.assign({}, ...groups.map(g => g.env || {})), ...(task.env || {}) } as Record<string, string>
   for (const [k, v] of Object.entries(env)) lines.push(`export ${k}=${shq(v)}`)
   for (const f of task.envFiles) lines.push(`[ -f ${shq(f)} ] && { set -a; . ${shq(f)}; set +a; }`)
@@ -126,6 +136,9 @@ function writeStartSh (s: ServerEntry, task: TaskEntry, _group: GroupEntry | und
   lines.push('exit $code')
   writeFileSync(join(s.dir, 'start.sh'), lines.join('\n') + '\n', { mode: 0o755 })
   chmodSync(join(s.dir, 'start.sh'), 0o755)
+  // Paper switches Velocity forwarding off (and saves that) when it once starts without the secret, e.g. before the
+  // proxy existed – a service behind the proxy always gets it back
+  if (sw.paperConfig && behindProxy(task.type)) ensurePaperVelocityConfig(s.dir)
 }
 
 export function ensurePaperVelocityConfig (dir: string): void {
@@ -163,110 +176,144 @@ export function installServerJar (dir: string, jar: CachedJar, copy = false): vo
   }
 }
 
-/** Creates the folder of a new service (templates, jar, configs) and registers it. */
+/** Creates a new service of a task: id, ports and folder (here or on a remote node), then registers it. */
 export async function prepareService (task: TaskEntry, job: Job): Promise<ServerEntry> {
   if (isProxyType(task.type)) throw new Error('The proxy is a static task with an existing folder – start its service instead')
   const sw = software(task.type)
   if (task.staticDir) throw new Error(`Task ${task.name} uses the existing folder ${task.staticDir} – start its service instead`)
   const node = getNode(task.node)
+  if (node.remote) await refreshNode(node, true) // fresh ports of that machine (throws when it is not reachable)
   const { id, index } = nextId(task)
   const name = `${task.displayName || task.name}-${index}`
   const dynamic = !task.static
   const dir = dynamic ? join(serviceDirBase(node, true), `${id}-${randomBytes(3).toString('hex')}`) : join(serviceDirBase(node, false), id)
-  const used = usedPorts()
+  const used = usedPorts(node)
   const port = freePort(node.portRange, used)
   const rconPort = freePort(node.rconPortRange, used)
-  reservedPorts.add(port); reservedPorts.add(rconPort)
+  const reserved = reservedPorts.get(node.id) || new Set<number>()
+  reservedPorts.set(node.id, reserved)
+  reserved.add(port); reserved.add(rconPort)
   serviceOps.add(id)
   setTransient(id, 'prepared')
+  const groups = task.groups.map(g => cloud().groups.find(x => x.name === g)).filter(Boolean) as GroupEntry[]
+  const proxied = behindProxy(task.type)
+  // RCON listens on server-ip: a service that players reach directly (vanilla, all interfaces) gets no RCON – the
+  // panel uses its console instead, so RCON never listens on a public address
+  const entry: ServerEntry = {
+    id, name, type: task.type,
+    role: groups.some(g => g.fallback) || task.groups[0] === 'lobby' ? 'lobby' : 'server',
+    dir, tmux: tmuxName(id, node), port, rconPort: proxied ? rconPort : undefined, velocityName: proxied ? id : undefined,
+    autostart: false, priority: task.priority, stopWarningSeconds: task.stopWarningSeconds ?? (dynamic ? 0 : undefined),
+    task: task.name, group: task.groups[0], node: node.id, dynamic, desired: 'running',
+    createdAt: new Date().toISOString(), mcVersion: task.version
+  }
+  let registered = false
   try {
-    jobLog(job, `Preparing ${name} (${id}) in ${dir}`)
-    const jar = await ensureJar(task.type, task.version, task.build, job)
-    const fresh = !existsSync(dir)
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    const groups = task.groups.map(g => cloud().groups.find(x => x.name === g)).filter(Boolean) as GroupEntry[]
-    if (fresh) {
-      for (const ref of [...groups.flatMap(g => g.templates), ...task.templates]) {
-        const src = templateDir(ref)
-        if (!existsSync(src)) { jobLog(job, `template ${ref} does not exist – skipped`); continue }
-        const n = copyTree(src, dir, [], ['**/session.lock'])
-        jobLog(job, `template ${ref}: ${n} files`)
-      }
+    jobLog(job, `Preparing ${name} (${id}) in ${dir}${node.remote ? ` on node ${node.id}` : ''}`)
+    if (node.remote) {
+      // templates to the node first, then the agent builds the folder (it downloads the server jar itself)
+      await syncTemplates(node, [...groups.flatMap(g => g.templates), ...task.templates], job)
+      updateConfig(c => { c.servers.push(entry) })
+      registered = true
+      await agentJob(node, `/agent/services/${encodeURIComponent(id)}/build`, {}, job)
+    } else {
+      await buildServiceDir(entry, task, job)
+      updateConfig(c => { c.servers.push(entry) })
+      registered = true
+      provisionService(entry)
     }
-    // server jar and the shared runtime (Paperclip libraries, Fabric loader)
-    installServerJar(dir, jar)
-    // the craftdeck bridge belongs into every service that can load it – like CloudNet's bridge module. Always the
-    // one this program version ships: a bridge jar that came with a template is replaced.
-    if (sw.bridge) installBridge(dir, sw.bridge, id, job)
-    else jobLog(job, `${sw.label}: no craftdeck bridge on the service (its plugins cannot use the SDK)`)
-    if (permissionsConfig().enabled && sw.luckperms) await installLuckPerms(dir, sw.luckperms, id, job)
-    // Fabric behind the proxy: modern forwarding through FabricProxy-Lite
-    const proxied = behindProxy(task.type)
-    if (sw.forwarding === 'fabric') await ensureFabricMods(dir, task.version, FABRIC_PROXY_MODS, job)
-    writeFileSync(join(dir, 'eula.txt'), '# accepted when the task was created in craftdeck (https://aka.ms/MinecraftEULA)\neula=true\n')
-    // server.properties: template + group + task + managed values
-    const props: Record<string, string> = {}
-    for (const g of groups) Object.assign(props, g.properties)
-    Object.assign(props, task.properties)
-    // RCON listens on server-ip: a service that players reach directly (vanilla, all interfaces) gets no RCON – the
-    // panel uses its console instead, so RCON never listens on a public address
-    const rconOn = proxied
-    Object.assign(props, {
-      // behind the proxy: only reachable on the node address; vanilla services are their own public servers
-      'server-ip': proxied && node.address === '127.0.0.1' ? '127.0.0.1' : '',
-      'server-port': String(port),
-      'enable-rcon': rconOn ? 'true' : 'false',
-      ...(rconOn ? { 'rcon.port': String(rconPort), 'rcon.password': randomBytes(24).toString('base64url'), 'broadcast-rcon-to-ops': 'false' } : {}),
-      'enable-query': 'false',
-      'online-mode': proxied ? 'false' : 'true', // behind Velocity: modern forwarding does the authentication
-      ...(proxied ? { 'network-compression-threshold': '-1' } : {})
-    })
-    if (task.maxPlayers) props['max-players'] = String(task.maxPlayers)
-    const spFile = join(dir, 'server.properties')
-    const cur = existsSync(spFile) ? readFileSync(spFile, 'utf8') : '#Minecraft server properties (craftdeck service)\n'
-    // new Minecraft versions write white-list=true into a fresh server.properties – keep it off unless a template,
-    // group or task sets it (like the servers of the wizard; behind the proxy they are only reachable through it)
-    if (!('white-list' in props) && !/^white-list=/m.test(cur)) props['white-list'] = 'false'
-    writeFileSync(spFile, updatePropertiesText(cur, props), { mode: 0o600 })
-    chmodSync(spFile, 0o600)
-    if (sw.paperConfig) ensurePaperVelocityConfig(dir)
-    const entry: ServerEntry = {
-      id, name, type: task.type,
-      role: groups.some(g => g.fallback) || task.groups[0] === 'lobby' ? 'lobby' : 'server',
-      dir, tmux: tmuxName(id), port, rconPort: rconOn ? rconPort : undefined, velocityName: proxied ? id : undefined,
-      autostart: false, priority: task.priority, stopWarningSeconds: task.stopWarningSeconds ?? (dynamic ? 0 : undefined),
-      task: task.name, group: task.groups[0], node: node.id, dynamic, desired: 'running',
-      createdAt: new Date().toISOString(), mcVersion: task.version
-    }
-    writeStartSh(entry, task, groups[0])
-    updateConfig(c => { c.servers.push(entry) })
-    provisionService(entry)
     jobLog(job, `${name}: ${sw.label} ${task.version}, port ${port}${proxied ? `, RCON ${rconPort} (password in server.properties, mode 600)` : ' (own server on all interfaces, online-mode – not behind the proxy; no RCON, commands go to its console)'}`)
     return entry
   } catch (e) {
     setTransient(id, null)
-    if (dynamic) rmSync(dir, { recursive: true, force: true })
+    if (node.remote) {
+      if (registered) await agentRequest(node, 'POST', `/agent/services/${encodeURIComponent(id)}/remove`, { deployments: [] }).catch(() => {})
+    } else if (dynamic) rmSync(dir, { recursive: true, force: true })
+    if (registered) {
+      updateConfig(c => { c.servers = c.servers.filter(x => x.id !== id) })
+      revokeService(id)
+    }
     throw e
   } finally {
     serviceOps.delete(id)
-    reservedPorts.delete(port); reservedPorts.delete(rconPort)
+    reserved.delete(port); reserved.delete(rconPort)
   }
+}
+
+/**
+ * The folder of a service: templates (only into a new folder), server jar and runtime, bridge, LuckPerms, mods,
+ * eula.txt, server.properties, Paper's Velocity config and start.sh. Runs where the folder is – on the panel machine
+ * or, for a remote node, on its agent (with the templates the panel copied there).
+ */
+export async function buildServiceDir (entry: ServerEntry, task: TaskEntry, job: Job): Promise<void> {
+  const sw = software(task.type)
+  const node = getNode(task.node)
+  const dir = entry.dir
+  const jar = await ensureJar(task.type, task.version, task.build, job)
+  const fresh = !existsSync(dir)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const groups = task.groups.map(g => cloud().groups.find(x => x.name === g)).filter(Boolean) as GroupEntry[]
+  if (fresh) {
+    for (const ref of [...groups.flatMap(g => g.templates), ...task.templates]) {
+      const src = templateDir(ref)
+      if (!existsSync(src)) { jobLog(job, `template ${ref} does not exist – skipped`); continue }
+      const n = copyTree(src, dir, [], ['**/session.lock'])
+      jobLog(job, `template ${ref}: ${n} files`)
+    }
+  }
+  // server jar and the shared runtime (Paperclip libraries, Fabric loader)
+  installServerJar(dir, jar)
+  // the craftdeck bridge belongs into every service that can load it – like CloudNet's bridge module. Always the
+  // one this program version ships: a bridge jar that came with a template is replaced.
+  if (sw.bridge) installBridge(dir, sw.bridge, entry.id, job)
+  else jobLog(job, `${sw.label}: no craftdeck bridge on the service (its plugins cannot use the SDK)`)
+  if (permissionsConfig().enabled && sw.luckperms) await installLuckPerms(dir, sw.luckperms, entry.id, job)
+  // Fabric behind the proxy: modern forwarding through FabricProxy-Lite
+  const proxied = behindProxy(task.type)
+  if (sw.forwarding === 'fabric') await ensureFabricMods(dir, task.version, FABRIC_PROXY_MODS, job)
+  writeFileSync(join(dir, 'eula.txt'), '# accepted when the task was created in craftdeck (https://aka.ms/MinecraftEULA)\neula=true\n')
+  // server.properties: template + group + task + managed values
+  const props: Record<string, string> = {}
+  for (const g of groups) Object.assign(props, g.properties)
+  Object.assign(props, task.properties)
+  const rconOn = proxied && !!entry.rconPort
+  Object.assign(props, {
+    // behind the proxy: only reachable on the node's bind address; vanilla services are their own public servers
+    'server-ip': proxied ? serviceBindAddress(node) : '',
+    'server-port': String(entry.port),
+    'enable-rcon': rconOn ? 'true' : 'false',
+    ...(rconOn ? { 'rcon.port': String(entry.rconPort), 'rcon.password': randomBytes(24).toString('base64url'), 'broadcast-rcon-to-ops': 'false' } : {}),
+    'enable-query': 'false',
+    'online-mode': proxied ? 'false' : 'true', // behind Velocity: modern forwarding does the authentication
+    // no compression between proxy and service on the same machine; across the network (node agent) it stays on
+    ...(proxied && !IS_AGENT ? { 'network-compression-threshold': '-1' } : {})
+  })
+  if (task.maxPlayers) props['max-players'] = String(task.maxPlayers)
+  const spFile = join(dir, 'server.properties')
+  const cur = existsSync(spFile) ? readFileSync(spFile, 'utf8') : '#Minecraft server properties (craftdeck service)\n'
+  // new Minecraft versions write white-list=true into a fresh server.properties – keep it off unless a template,
+  // group or task sets it (like the servers of the wizard; behind the proxy they are only reachable through it)
+  if (!('white-list' in props) && !/^white-list=/m.test(cur)) props['white-list'] = 'false'
+  writeFileSync(spFile, updatePropertiesText(cur, props), { mode: 0o600 })
+  chmodSync(spFile, 0o600)
+  if (sw.paperConfig) ensurePaperVelocityConfig(dir)
+  refreshStartSh(entry, task)
 }
 
 export async function startService (s: ServerEntry, job: Job): Promise<void> {
   serviceOps.add(s.id)
   try {
-    const task = s.task ? cloud().tasks.find(t => t.name === s.task) : undefined
-    if (task && !task.staticServiceId && !isProxyType(task.type) && existsSync(s.dir)) {
-      // keep start.sh in line with the task (memory, flags, env files)
-      const g = cloud().groups.find(x => x.name === task.groups[0])
-      writeStartSh(s, task, g)
-    }
     updateConfig(c => { const e = c.servers.find(x => x.id === s.id); if (e) e.desired = 'running' })
-    provisionService(s) // fresh SDK token for the bridge plugin
-    rmSync(join(s.dir, '.craftdeck', 'last-exit'), { force: true })
+    if (!isRemote(s)) {
+      const task = s.task ? cloud().tasks.find(t => t.name === s.task) : undefined
+      // keep start.sh in line with the task (memory, flags, env files)
+      if (task && !task.staticServiceId && !isProxyType(task.type) && existsSync(s.dir)) refreshStartSh(s, task)
+      provisionService(s) // fresh SDK token for the bridge plugin
+      rmSync(join(s.dir, '.craftdeck', 'last-exit'), { force: true })
+    }
     setTransient(s.id, 'starting')
     emit('service.starting', { service: s.id, task: s.task || '', group: s.group || '' })
+    // remote node: startServer hands it to the agent (start.sh, a fresh SDK token, tmux)
     await startServer(s, job)
     setTransient(s.id, null)
     emit('service.online', { service: s.id, task: s.task || '', group: s.group || '' })
@@ -297,23 +344,39 @@ export async function stopService (s: ServerEntry, job: Job, opts: { warnSeconds
 /** Dynamic service gone (stopped or crashed): deployments back into templates, delete the folder, unregister. */
 export async function removeDynamic (s: ServerEntry, job: Job | null, deploy: boolean): Promise<void> {
   const log = (m: string) => { if (job) jobLog(job, m); else console.log('[craftdeck] ' + m) }
-  if (javaPid(s.dir)) throw new Error(`${s.id} is still running`)
   const task = s.task ? cloud().tasks.find(t => t.name === s.task) : undefined
-  if (deploy && task && existsSync(s.dir)) {
-    for (const d of task.deployments) {
+  const rn = remoteNodeOf(s)
+  if (rn) {
+    // the agent copies the deployments into staging folders and deletes the service; the panel fetches them
+    await refreshNode(rn, true)
+    if (pidOf(s)) throw new Error(`${s.id} is still running`)
+    const r = await agentRequest<{ staged: { template: string; dir: string; files: number }[]; deleted: boolean }>(rn, 'POST', `/agent/services/${encodeURIComponent(s.id)}/remove`, { deployments: deploy && task ? task.deployments : [] }, { timeoutMs: 600_000 })
+    for (const st of r.staged) {
       try {
-        const n = copyTree(s.dir, templateDir(d.template), d.includes, [...TEMPLATE_EXCLUDES, ...d.excludes])
-        log(`deployment: ${n} files from ${s.id} into template ${d.template}`)
-      } catch (e: any) { log(`deployment into ${d.template} failed: ${e.message}`) }
+        await pullStaged(rn, st.dir, templateDir(st.template))
+        log(`deployment: ${st.files} files from ${s.id} into template ${st.template}`)
+      } catch (e: any) { log(`deployment into ${st.template} failed: ${e.message}`) }
+      await agentRequest(rn, 'POST', '/agent/staging/clean', { dir: st.dir }).catch(() => {})
     }
-  }
-  if (await tmuxHasSession(s.tmux)) await tryRun('tmux', ['kill-session', '-t', `=${s.tmux}`])
-  // only folders inside the node's tmp folder are deleted
-  const node = cloud().nodes.find(n => n.id === (s.node || 'local'))
-  const tmpBase = node ? serviceDirBase(node, true) : null
-  if (tmpBase && s.dir.startsWith(tmpBase + '/') && existsSync(s.dir)) {
-    rmSync(s.dir, { recursive: true, force: true })
-    log(`folder of ${s.id} deleted`)
+    if (r.deleted) log(`folder of ${s.id} deleted on node ${rn.id}`)
+  } else {
+    if (javaPid(s.dir)) throw new Error(`${s.id} is still running`)
+    if (deploy && task && existsSync(s.dir)) {
+      for (const d of task.deployments) {
+        try {
+          const n = copyTree(s.dir, templateDir(d.template), d.includes, [...TEMPLATE_EXCLUDES, ...d.excludes])
+          log(`deployment: ${n} files from ${s.id} into template ${d.template}`)
+        } catch (e: any) { log(`deployment into ${d.template} failed: ${e.message}`) }
+      }
+    }
+    if (await tmuxHasSession(s.tmux)) await tryRun('tmux', ['kill-session', '-t', `=${s.tmux}`])
+    // only folders inside the node's tmp folder are deleted
+    const node = cloud().nodes.find(n => n.id === (s.node || 'local'))
+    const tmpBase = node ? serviceDirBase(node, true) : null
+    if (tmpBase && s.dir.startsWith(tmpBase + '/') && existsSync(s.dir)) {
+      rmSync(s.dir, { recursive: true, force: true })
+      log(`folder of ${s.id} deleted`)
+    }
   }
   updateConfig(c => { c.servers = c.servers.filter(x => x.id !== s.id) })
   revokeService(s.id)
@@ -322,6 +385,7 @@ export async function removeDynamic (s: ServerEntry, job: Job | null, deploy: bo
 
 /** How a service ended: "clean" (stop command, exit code 0), "crash" or "unknown". */
 export function exitKind (s: ServerEntry): 'clean' | 'crash' | 'unknown' {
+  if (isRemote(s)) return remoteService(s)?.exit || 'unknown'
   const f = join(s.dir, '.craftdeck', 'last-exit')
   if (existsSync(f)) {
     const code = Number(readFileSync(f, 'utf8').trim().split(' ')[0])
@@ -342,8 +406,17 @@ export async function deleteService (s: ServerEntry, job: Job): Promise<void> {
   if (!s.task) throw new Error(`${s.id} is not a service`)
   const task = cloud().tasks.find(t => t.name === s.task)
   if (task?.staticServiceId === s.id || task?.staticDir) throw new Error(`${s.id} is the existing folder of task ${s.task} – it cannot be deleted here`)
-  if (javaPid(s.dir)) throw new Error(`stop ${s.id} first`)
+  const rn = remoteNodeOf(s)
+  if (rn) await refreshNode(rn, true)
+  if (pidOf(s)) throw new Error(`stop ${s.id} first`)
   if (s.dynamic) return removeDynamic(s, job, false)
+  if (rn) {
+    const r = await agentRequest<{ archived: string | null }>(rn, 'POST', `/agent/services/${encodeURIComponent(s.id)}/archive`, {}, { timeoutMs: 120_000 })
+    jobLog(job, r.archived ? `folder archived on node ${rn.id}: ${r.archived}` : 'no folder on the node')
+    updateConfig(c => { c.servers = c.servers.filter(x => x.id !== s.id) })
+    revokeService(s.id)
+    return
+  }
   if (await tmuxHasSession(s.tmux)) await tryRun('tmux', ['kill-session', '-t', `=${s.tmux}`])
   const dest = join(ARCHIVE_DIR, 'services', `${s.id}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`)
   mkdirSync(join(dest, '..'), { recursive: true })
@@ -357,6 +430,19 @@ export async function deleteService (s: ServerEntry, job: Job): Promise<void> {
 export async function copyToTemplate (s: ServerEntry, ref: string, includes: string[], excludes: string[], job: Job): Promise<number> {
   const dst = templateDir(ref)
   mkdirSync(dst, { recursive: true, mode: 0o700 })
+  const rn = remoteNodeOf(s)
+  if (rn) {
+    // the agent copies the service into a staging folder (save-all flush first), the panel fetches it with rsync
+    const r = await agentJob<{ dir: string; files: number }>(rn, `/agent/services/${encodeURIComponent(s.id)}/stage`, { includes, excludes }, job)
+    try {
+      await pullStaged(rn, r.dir, dst)
+    } finally {
+      await agentRequest(rn, 'POST', '/agent/staging/clean', { dir: r.dir }).catch(() => {})
+    }
+    sanitizeTemplate(dst)
+    jobLog(job, `${r.files} files copied from ${s.id} (node ${rn.id}) into template ${ref}`)
+    return r.files
+  }
   if (javaPid(s.dir) && isGameServer(s)) {
     await tryRcon(s, 'save-all flush')
     await sleep(1500)
@@ -373,6 +459,7 @@ export function cleanupOrphans (): string[] {
   const removed: string[] = []
   const known = new Set(getConfig().servers.map(s => s.dir))
   for (const n of cloud().nodes) {
+    if (n.remote || !n.servicesDir) continue // a remote node cleans up on its own (agent)
     const base = serviceDirBase(n, true)
     if (!existsSync(base)) continue
     for (const d of readdirSync(base)) {

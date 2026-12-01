@@ -212,14 +212,16 @@ public final class VelocityBridge implements Platform {
     }
 
     /**
-     * Registers running dynamic services that sit behind the proxy (Paper, Purpur, Folia, Fabric – not vanilla), removes
-     * the ones that are gone. Static servers (velocity.toml) stay.
+     * Registers running dynamic services that sit behind the proxy (Paper, Purpur, Folia, Fabric – not vanilla) and
+     * the static services of remote nodes, removes the ones that are gone. Static servers of the panel machine
+     * (velocity.toml) stay.
      */
     synchronized void syncServers() {
         if (!Craftdeck.available()) return;
         Set<String> want = new HashSet<>();
         for (ServiceInfo s : Craftdeck.get().services()) {
-            if (!s.dynamic() || !s.proxied() || !s.running() || s.port() <= 0) continue;
+            boolean localStatic = !s.dynamic() && (s.node() == null || s.node().isBlank() || "local".equals(s.node()));
+            if (localStatic || !s.proxied() || !s.running() || s.port() <= 0) continue;
             want.add(s.name());
             InetSocketAddress addr = new InetSocketAddress(s.host() == null || s.host().isBlank() ? "127.0.0.1" : s.host(), s.port());
             Optional<RegisteredServer> cur = proxy.getServer(s.name());

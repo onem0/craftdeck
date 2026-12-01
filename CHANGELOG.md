@@ -2,6 +2,36 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Remote nodes:** more machines for services (a VPS, another Pi) next to the panel machine – Cloud → Nodes → Add
+  node, put the shown key into `authorized_keys` on the machine, Install. The panel installs a craftdeck agent over
+  SSH: its own key per node, the host key pinned at the first connection, as root a user `craftdeck` for the agent and
+  the servers, tmux/rsync/curl from the package manager, Java (Eclipse Temurin) and Node.js into the node folder when
+  the machine has none (SHA-256 checked), the agent as a systemd user unit. See [docs/nodes.md](docs/nodes.md).
+- One SSH connection per node, kept up by the panel: the agent's API (no open port on the node), the SDK of the
+  node's services and the LuckPerms database (while permissions are on) go through it. From a node only
+  `/api/v1/sdk/*` with the token of one of its own services is reachable – never the panel's API or UI.
+- A task chooses its node (task editor, `node=`): dynamic and static services, templates (rsync to the node),
+  server jars (downloaded on the node), deployments and "copy into template" (back with rsync), restart policies,
+  autoscaling, the RAM budget and ports of the node. The proxy reaches the services at the node's `address`; their
+  bind address is a node setting (`bindAddress`).
+- Server pages of services on a node work as usual – console, logs, players, properties, files, uploads/downloads,
+  plugins and Modrinth, worlds, JVM – the panel passes them to the agent; jobs started there are followed in the
+  panel. The overview shows the node of a server and **unreachable** while its node does not answer.
+- A node that does not answer: its services keep running and are shown as unreachable; the panel decides nothing
+  about them until the node is back. After a panel update the agent gets the same version (services keep running).
+- API: `POST /api/v1/cloud/nodes`, `GET/DELETE /api/v1/cloud/nodes/:id`, `POST /api/v1/cloud/nodes/:id/install|update|reconnect|reset-host-key`.
+  CLI: `craftdeck cloud node list|show|add|install|update|reconnect|reset-host-key|remove`.
+
+### Changed
+- The Velocity bridge also registers the static services of remote nodes (static services of the panel machine stay
+  in `velocity.toml`).
+- Before every start of a service behind the proxy, Velocity forwarding in its `paper-global.yml` is switched on
+  again – Paper switches it off for good when the service once started without the forwarding secret (e.g. before the
+  proxy existed).
+
 ## [0.8.4] – 2026-12-01
 
 ### Security

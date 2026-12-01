@@ -60,7 +60,7 @@ export function hostStatus () {
   const mem = meminfo()
   const disks: { path: string; totalGb: number; freeGb: number }[] = []
   const seen = new Set<string>()
-  for (const p of ['/', ...getConfig().servers.map(s => s.dir)]) {
+  for (const p of ['/', ...getConfig().servers.filter(s => !isRemote(s)).map(s => s.dir)]) {
     try {
       const st = statfsSync(p)
       const key = `${st.blocks}-${st.bsize}`

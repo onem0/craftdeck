@@ -36,6 +36,20 @@ export function javaPid (dir: string): number | null {
   return null
 }
 
+/** All java processes by working directory (one pass over /proc). */
+export function javaProcesses (): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const name of readdirSync('/proc')) {
+    if (!/^\d+$/.test(name)) continue
+    try {
+      if (readFileSync(`/proc/${name}/comm`, 'utf8').trim() !== 'java') continue
+      const cwd = readlinkSync(`/proc/${name}/cwd`)
+      if (!out.has(cwd)) out.set(cwd, Number(name))
+    } catch {}
+  }
+  return out
+}
+
 export function pidAlive (pid: number): boolean {
   try { process.kill(pid, 0); return true } catch { return false }
 }
@@ -101,6 +115,12 @@ export function isListening (port: number): boolean {
 }
 
 // ---------------------------------------------------------------- tmux
+
+/** Names of all tmux sessions of this user. */
+export async function tmuxSessions (): Promise<Set<string>> {
+  const r = await tryRun('tmux', ['list-sessions', '-F', '#{session_name}'])
+  return new Set(r.ok ? r.stdout.split('\n').map(x => x.trim()).filter(Boolean) : [])
+}
 
 export async function tmuxHasSession (name: string): Promise<boolean> {
   return (await tryRun('tmux', ['has-session', '-t', `=${name}`])).ok

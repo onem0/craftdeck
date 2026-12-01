@@ -166,12 +166,15 @@ const HELP = `craftdeck – manage the Minecraft network (panel CLI, talks to ${
   send <player-uuid> <group:NAME|service:NAME>        send a player through the proxy
   cloud status                                        nodes (RAM), tasks, services, recent manager events
   cloud maintenance on|off                             network maintenance flag (enforced by a plugin, e.g. a maintenance module)
-  cloud node set <id> key=value ...                    e.g. ramBudgetMb=12000 portRange=[30000,30099]
+  cloud node list | show <id> | set <id> key=value ...   e.g. ramBudgetMb=12000 portRange=[30000,30099] address=203.0.113.7
+  cloud node add <id> host=<ip|name> [user=root] [sshPort=22] [address=..] [ramBudgetMb=..] [dir=~/craftdeck-node]
+                                                       a remote machine (docs/nodes.md) – prints the line for its authorized_keys
+  cloud node install <id> | update <id> | reconnect <id> | reset-host-key <id> | remove <id> [--keep-agent]
   cloud group list | create <name> [key=value ...] | set <name> key=value ... | delete <name>
                                                        keys: templates=[..] jvmFlags=[..] properties={..} env={..} fallback maintenance restart={..}
   cloud task list | show <name> | create <name> key=value ... [--eula] | set <name> key=value ... | delete <name>
                                                        keys: type version memory groups=[..] templates=[..] static minServices maxServices
-                                                       autostart enabled startOrder maintenance properties={..} env={..} envFiles=[..]
+                                                       autostart enabled startOrder maintenance properties={..} env={..} envFiles=[..] node
                                                        restart={"mode":"always|on-crash|never","delaySeconds":5,"maxRestarts":3,"windowMinutes":10,"inMaintenance":"restart|stay-down"}
                                                        autoscale={"enabled":true,"playersPerService":20,"scaleUpAt":0.8} staticDir staticServiceId ...
   cloud task launch <name> | stop-all <name>           one more service / stop all services of a task
@@ -446,7 +449,20 @@ async function cloudCmd (c, r) {
       if (o.events.length) { console.log(''); for (const e of o.events.slice(-8)) console.log(`${new Date(e.t).toISOString().slice(11, 19)} ${e.level === 'warn' ? '!' : ' '} ${e.msg}`) }
     })
     case 'maintenance': return out(await put('/cloud/maintenance', { enabled: need(a, 'on|off') === 'on' }))
-    case 'node': if (a !== 'set') die('cloud node set <id> key=value ...'); return out(await put(P`/cloud/nodes/${need(b, 'node id')}`, kv(rest)))
+    case 'node': switch (a) {
+      case 'list': case undefined: return out(await get('/cloud/nodes'), l => table(l.map(n => ({ node: n.id, where: n.remote ? `${n.remote.serviceUser || n.remote.user}@${n.remote.host}:${n.remote.sshPort}` : 'this machine', address: n.address, state: n.remote ? (n.remote.installedAt ? n.link?.status : 'not installed') : '-', ram: `${n.usage.usedMb}/${n.ramBudgetMb} MB`, services: `${n.usage.services}/${n.maxServices}`, agent: n.link?.agentBuild || '' })), ['node', 'where', 'address', 'state', 'ram', 'services', 'agent']))
+      case 'show': return out(await get(P`/cloud/nodes/${need(b, 'node id')}`))
+      case 'set': return out(await put(P`/cloud/nodes/${need(b, 'node id')}`, kv(rest)))
+      case 'add': return out(await post('/cloud/nodes', { id: need(b, 'node id'), ...kv(rest) }), n => {
+        console.log(`node ${n.id} added (${n.remote.user}@${n.remote.host}:${n.remote.sshPort}, not installed yet)`)
+        console.log(`\n1. on the node, as ${n.remote.user}:\n\n  ${n.authorize}\n\n2. craftdeck cloud node install ${n.id}`)
+      })
+      case 'install': return job(await post(P`/cloud/nodes/${need(b, 'node id')}/install`))
+      case 'update': return job(await post(P`/cloud/nodes/${need(b, 'node id')}/update`))
+      case 'reconnect': return out(await post(P`/cloud/nodes/${need(b, 'node id')}/reconnect`))
+      case 'reset-host-key': return out(await post(P`/cloud/nodes/${need(b, 'node id')}/reset-host-key`))
+      case 'remove': { const r = await del(P`/cloud/nodes/${need(b, 'node id')}`, { uninstall: !flags['keep-agent'] }); return r?.id ? job(r) : out(r) }
+    } break
     case 'group': switch (a) {
       case 'list': case undefined: return out(await get('/cloud/groups'), l => table(l.map(g => ({ group: g.name, templates: g.templates.join(' '), fallback: g.fallback, maintenance: g.maintenance, restart: g.restart ? JSON.stringify(g.restart) : '' })), ['group', 'templates', 'fallback', 'maintenance', 'restart']))
       case 'create': return out(await post('/cloud/groups', { name: need(b, 'name'), ...kv(rest) }))

@@ -182,6 +182,7 @@ export function createTemplate (ref: string, from?: { serverId?: string; templat
   try {
     if (from?.serverId) {
       const s = getServer(from.serverId)
+      localDir(s, 'creating a template from it here (use "copy to template")')
       if (javaPid(s.dir) && isGameServer(s)) {
         // a running server: the world may be inconsistent – allowed, but flush it first via save-all (caller)
       }

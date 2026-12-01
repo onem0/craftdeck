@@ -5,7 +5,8 @@
         <template #leading><UDashboardSidebarCollapse /></template>
         <template #right>
           <div class="flex items-center gap-2">
-            <StatusBadge v-if="info" :running="info.running" :ready="info.ready" />
+            <UBadge v-if="info && info.node && info.node !== 'local'" color="neutral" variant="subtle" icon="i-lucide-server" :label="`${t('cloud.node')} ${info.node}`" />
+            <StatusBadge v-if="info" :running="info.running" :ready="info.ready" :reachable="info.reachable" />
             <ServerActions v-if="info" :server="info" :default-warn="info.stopWarningSeconds" @done="refresh" />
           </div>
         </template>

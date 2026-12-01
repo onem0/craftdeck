@@ -2,6 +2,7 @@
 // A "service" is a ServerEntry with a task; static services keep a persistent folder, dynamic ones are created
 // from templates and deleted when they stop (see cloud-services.ts, cloud-manager.ts).
 import { existsSync } from 'node:fs'
+import { isIP } from 'node:net'
 import { join } from 'node:path'
 
 const TASK_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,23}$/
@@ -128,7 +129,8 @@ export function validateNode (cur: NodeEntry, b: Partial<NodeEntry>): NodeEntry 
   }
   const a = n.portRange, b2 = n.rconPortRange
   if (a[0] <= b2[1] && b2[0] <= a[1]) bad('portRange and rconPortRange must not overlap')
-  if (b.servicesDir !== undefined) {
+  if (b.servicesDir !== undefined && b.servicesDir !== cur.servicesDir) {
+    if (cur.remote) bad('servicesDir of a remote node is set by its installation')
     const d = expandHome(String(b.servicesDir))
     if (!d.startsWith('/')) bad('servicesDir: absolute path')
     n.servicesDir = d
@@ -136,9 +138,110 @@ export function validateNode (cur: NodeEntry, b: Partial<NodeEntry>): NodeEntry 
   if (b.tmuxPrefix !== undefined) {
     const t = String(b.tmuxPrefix || '')
     if (t && !/^[a-z0-9][a-z0-9_-]{0,15}$/i.test(t)) bad('tmuxPrefix: letters, digits, "-" or "_" (max 16)')
+    if (cur.remote && !t) bad('tmuxPrefix: a remote node needs one')
+    if (cur.remote && t !== cur.tmuxPrefix && getConfig().servers.some(s => s.node === cur.id)) bad('tmuxPrefix of a node with services cannot change')
     n.tmuxPrefix = t || undefined
   }
+  if (b.bindAddress !== undefined) {
+    const a = b.bindAddress === null ? '' : String(b.bindAddress)
+    if (a && !isIP(a)) bad('bindAddress: an IP address of the node (empty: all interfaces)')
+    n.bindAddress = b.bindAddress === null ? undefined : a
+  }
+  if (b.remote !== undefined) {
+    if (!cur.remote) bad('the local node has no SSH settings')
+    const r = b.remote as Partial<RemoteNode>
+    const next = { ...cur.remote }
+    if (r.host !== undefined) next.host = sshHost(r.host)
+    if (r.sshPort !== undefined) next.sshPort = int(r.sshPort, 22, 1, 65535, 'remote.sshPort')
+    if (r.user !== undefined) next.user = sshUser(r.user, 'remote.user')
+    if (r.keyFile !== undefined) next.keyFile = keyFilePath(r.keyFile)
+    if (cur.remote.installedAt) {
+      // the agent's ports and folder are part of its installation
+      for (const k of ['agentPort', 'sdkPort', 'dbPort', 'dir'] as const) if (r[k] !== undefined && r[k] !== cur.remote[k]) bad(`remote.${k} cannot change after the installation – remove and add the node again`)
+    } else {
+      for (const k of ['agentPort', 'sdkPort', 'dbPort'] as const) if (r[k] !== undefined) next[k] = int(r[k], cur.remote[k], 1024, 65535, `remote.${k}`)
+      if (r.dir !== undefined) next.dir = remoteDir(r.dir)
+      if (r.java !== undefined) next.java = int(r.java, 25, 17, 99, 'remote.java')
+    }
+    if (new Set([next.agentPort, next.sdkPort, next.dbPort]).size !== 3) bad('remote: agentPort, sdkPort and dbPort must differ')
+    n.remote = next
+  }
   return n
+}
+
+function sshHost (v: unknown): string {
+  const h = String(v ?? '').trim()
+  // a host name or an IP address – never something ssh could read as an option
+  if (!/^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$/.test(h)) bad('remote.host: host name or IP address')
+  return h
+}
+
+function sshUser (v: unknown, what: string): string {
+  const u = String(v ?? '').trim()
+  if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(u)) bad(`${what}: a Linux user name`)
+  return u
+}
+
+function keyFilePath (v: unknown): string {
+  const p = expandHome(String(v ?? '').trim())
+  if (!p.startsWith('/') || /[\s'"$`\\]/.test(p)) bad('remote.keyFile: absolute path of a private key without spaces/quotes')
+  return p
+}
+
+function remoteDir (v: unknown): string {
+  const d = String(v ?? '').trim()
+  // "~/craftdeck-node" is resolved on the node during the installation
+  if (!/^(~\/|\/)[A-Za-z0-9._/-]{1,200}$/.test(d) || d.split('/').some(x => x === '..')) bad('remote.dir: absolute path or ~/folder (letters, digits, . _ - /)')
+  return d.replace(/\/+$/, '')
+}
+
+/** A new remote node (not installed yet). */
+export function newRemoteNode (b: Partial<NodeEntry> & { host?: string; sshPort?: number; user?: string; keyFile?: string; dir?: string }): NodeEntry {
+  const id = String(b.id || '')
+  if (!NODE_ID.test(id) || id === 'local') bad('node id: lower case letter first, then letters, digits or "-" (max 24), not "local"')
+  if (cloud().nodes.some(n => n.id === id)) throw createError({ statusCode: 409, statusMessage: `node ${id} exists` })
+  const r = (b.remote || {}) as Partial<RemoteNode>
+  const host = sshHost(r.host ?? b.host)
+  const base: NodeEntry = {
+    id,
+    name: id,
+    address: isIP(host) ? host : '',
+    ramBudgetMb: 4096,
+    portRange: [30000, 30099],
+    rconPortRange: [30100, 30199],
+    maxServices: 20,
+    servicesDir: '',
+    tmuxPrefix: 'cd',
+    remote: {
+      host,
+      sshPort: 22,
+      user: 'root',
+      keyFile: join(CRAFTDECK_HOME, 'nodes', id, 'id_ed25519'),
+      dir: '~/craftdeck-node',
+      agentPort: 8460,
+      sdkPort: 8461,
+      dbPort: 8462,
+      java: 25
+    }
+  }
+  const n = validateNode(base, {
+    ...b,
+    remote: { ...r, host, ...(b.sshPort !== undefined ? { sshPort: b.sshPort } : {}), ...(b.user !== undefined ? { user: b.user } : {}), ...(b.keyFile ? { keyFile: b.keyFile } : {}), ...(b.dir ? { dir: b.dir } : {}) } as RemoteNode,
+    servicesDir: undefined
+  })
+  if (!n.address) n.address = host
+  if (!/^[A-Za-z0-9.:-]{1,100}$/.test(n.address)) bad('address: host name or IP the proxy uses to reach the services of this node')
+  return n
+}
+
+export function deleteNode (id: string): void {
+  const n = getNode(id)
+  if (!n.remote) bad('the local node cannot be removed')
+  const tasks = cloud().tasks.filter(t => t.node === id).map(t => t.name)
+  if (tasks.length) bad(`node ${id} is used by task(s) ${tasks.join(', ')} – move or delete them first`)
+  const servers = getConfig().servers.filter(s => s.node === id).map(s => s.id)
+  if (servers.length) bad(`services ${servers.join(', ')} still run on node ${id}`)
+  updateConfig(c => { c.cloud.nodes = c.cloud.nodes.filter(x => x.id !== id) })
 }
 
 // ---------------------------------------------------------------- groups
@@ -184,7 +287,14 @@ export function validateTask (b: Partial<TaskEntry>, cur?: TaskEntry): TaskEntry
     if (max !== 1) bad('a task with staticDir has exactly one service (maxServices 1)')
   }
   const node = String(b.node ?? cur?.node ?? 'local')
-  if (!c.nodes.some(n => n.id === node)) bad(`unknown node ${node}`)
+  const nodeEntry = c.nodes.find(n => n.id === node)
+  if (!nodeEntry) bad(`unknown node ${node}`)
+  if (cur && cur.node !== node && getConfig().servers.some(s => s.task === cur.name)) bad(`task ${cur.name} has services on node ${cur.node} – delete them before moving the task to another node`)
+  if (nodeEntry.remote) {
+    if (isProxyType(type)) bad('the proxy runs on the panel machine (node local)')
+    if (staticDir || b.staticServiceId || cur?.staticServiceId) bad('an existing server folder can only be adopted on the panel machine (node local)')
+    if (!nodeEntry.remote.installedAt) bad(`node ${node} is not installed yet`)
+  }
   const as = { enabled: false, playersPerService: 20, scaleUpAt: 0.8, scaleDownAfterMinutes: 5, ...(cur?.autoscale || {}), ...((b.autoscale as Partial<AutoscaleConfig>) || {}) }
   const autoscale: AutoscaleConfig = {
     enabled: !!as.enabled,
@@ -296,7 +406,7 @@ export function saveTask (t: TaskEntry): void {
 
 export function deleteTask (name: string): void {
   const t = getTask(name)
-  const running = servicesOf(t.name).filter(s => s.dynamic)
+  const running = servicesOf(t.name).filter(s => s.dynamic || isRemote(s))
   if (running.length) bad(`stop and delete the services of ${t.name} first (${running.map(s => s.id).join(', ')})`)
   updateConfig(c => {
     c.cloud.tasks = c.cloud.tasks.filter(x => x.name !== t.name)

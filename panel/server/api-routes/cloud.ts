@@ -15,14 +15,73 @@ export function registerCloudRoutes (): void {
 
   // ---------------------------------------------------------------- nodes
 
-  route('GET', '/cloud/nodes', 'Nodes with RAM budget and use', () => cloud().nodes.map(n => ({ ...n, usage: nodeUsageMb(n.id) })))
+  route('GET', '/cloud/nodes', 'Nodes with RAM budget and use, connection of remote nodes', () => cloud().nodes.map(n => nodeView(n)))
 
-  route('PUT', '/cloud/nodes/:id', 'Change a node (body: name, address, ramBudgetMb, portRange, rconPortRange, maxServices, servicesDir, tmuxPrefix)', async (event, p) => {
+  route('PUT', '/cloud/nodes/:id', 'Change a node (body: name, address, bindAddress, ramBudgetMb, portRange, rconPortRange, maxServices, servicesDir, tmuxPrefix; remote nodes: remote {host, sshPort, user, keyFile})', async (event, p) => {
     const cur = getNode(p.id!)
     const n = validateNode(cur, await body<Partial<NodeEntry>>(event))
     updateConfig(c => { c.cloud.nodes = c.cloud.nodes.map(x => x.id === n.id ? n : x) })
     audit(actorOf(event), 'cloud.node', n.id, n)
-    return n
+    if (n.remote && n.remote.installedAt) {
+      if (n.remote.host !== cur.remote?.host || n.remote.sshPort !== cur.remote?.sshPort || n.remote.keyFile !== cur.remote?.keyFile) reconnectNode(n.id)
+      else pushNodeConfig(n).catch(() => {})
+    }
+    networkChanged()
+    return nodeView(n)
+  })
+
+  route('POST', '/cloud/nodes', 'Add a remote node (body: id, host, sshPort, user (root: a user "craftdeck" is created), address (for the proxy), name, ramBudgetMb, portRange, rconPortRange, maxServices, dir, keyFile, bindAddress) – then put the public key on the node and install it', async (event) => {
+    const b = await body<any>(event)
+    const n = newRemoteNode(b)
+    updateConfig(c => { c.cloud.nodes.push(n) })
+    const publicKey = await nodePublicKey(n).catch((e) => { updateConfig(c => { c.cloud.nodes = c.cloud.nodes.filter(x => x.id !== n.id) }); throw e })
+    audit(actorOf(event), 'cloud.node.create', n.id, { host: n.remote!.host, user: n.remote!.user })
+    return { ...nodeView(getNode(n.id)), publicKey, authorize: publicKey ? `mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '${publicKey}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys` : null }
+  })
+
+  route('GET', '/cloud/nodes/:id', 'One node: settings, RAM use, connection, public key of the panel for it', async (_e, p) => {
+    const n = getNode(p.id!)
+    const publicKey = n.remote ? await nodePublicKey(n, false).catch(() => null) : null
+    return { ...nodeView(n), publicKey, authorize: publicKey ? `mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '${publicKey}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys` : null }
+  })
+
+  route('POST', '/cloud/nodes/:id/install', 'Install or repair the craftdeck agent on a remote node over SSH (job) – running services are not touched', (event, p) => {
+    const n = getNode(p.id!)
+    if (!n.remote) throw createError({ statusCode: 400, statusMessage: 'the local node needs no installation' })
+    if (runningJobs(n.id).length) throw createError({ statusCode: 409, statusMessage: `a job for node ${n.id} is running` })
+    return startJob('node.install', n.id, actorOf(event), job => installNode(n.id, job))
+  })
+
+  route('POST', '/cloud/nodes/:id/update', 'Give a remote node the program version of the panel (job; happens on its own after a panel update)', (event, p) => {
+    const n = getNode(p.id!)
+    if (!n.remote?.installedAt) throw createError({ statusCode: 400, statusMessage: `node ${n.id} is not installed` })
+    return startJob('node.update', n.id, actorOf(event), job => updateAgent(n, job).finally(() => markAgentUpdated(n.id)))
+  })
+
+  route('POST', '/cloud/nodes/:id/reconnect', 'Open the SSH connection of a remote node again now', (event, p) => {
+    const n = getNode(p.id!)
+    if (!n.remote) throw createError({ statusCode: 400, statusMessage: 'the local node has no connection' })
+    reconnectNode(n.id)
+    audit(actorOf(event), 'cloud.node.reconnect', n.id)
+    return { ok: true }
+  })
+
+  route('POST', '/cloud/nodes/:id/reset-host-key', 'Forget the pinned SSH host key of a remote node (after it was reinstalled) – the next connection pins the new one', (event, p) => {
+    const n = getNode(p.id!)
+    if (!n.remote) throw createError({ statusCode: 400, statusMessage: 'the local node has no SSH host key' })
+    resetHostKey(n)
+    audit(actorOf(event), 'cloud.node.reset-host-key', n.id)
+    return { ok: true }
+  })
+
+  route('DELETE', '/cloud/nodes/:id', 'Remove a remote node (no tasks or services on it; body: uninstall – also stop and remove its agent, the folder on the node stays)', async (event, p) => {
+    const n = getNode(p.id!)
+    const b = await body<{ uninstall?: boolean }>(event)
+    deleteNode(n.id) // checks: not local, no tasks, no services
+    audit(actorOf(event), 'cloud.node.delete', n.id, { uninstall: !!b.uninstall })
+    if (b.uninstall && n.remote?.installedAt) return startJob('node.uninstall', n.id, actorOf(event), job => uninstallNode(n, job))
+    disconnectNode(n.id)
+    return { ok: true }
   })
 
   // ---------------------------------------------------------------- groups
@@ -112,7 +171,7 @@ export function registerCloudRoutes (): void {
     const b = await body<{ warnSeconds?: number }>(event)
     return startJob('task.stop-all', t.name, actorOf(event), async (job) => {
       for (const s of servicesOf(t.name)) {
-        if (!javaPid(s.dir)) continue
+        if (!pidOf(s)) continue
         await stopService(s, job, { warnSeconds: b.warnSeconds })
       }
     })
@@ -171,6 +230,22 @@ export function registerCloudRoutes (): void {
 
   route('POST', '/cloud/templates', 'Create a template (body: template "group/name", from: {serverId} | {template}) – copies are cleaned of secrets', async (event) => {
     const b = await body<{ template: string; from?: { serverId?: string; template?: string; excludes?: string[] } }>(event)
+    const src = b.from?.serverId ? getServer(b.from.serverId) : null
+    if (src && isRemote(src)) {
+      // a service on a remote node: its agent stages a copy, the panel fetches it
+      const excludes = (b.from!.excludes || []).map(x => String(x))
+      for (const x of excludes) if (x.includes('..') || x.startsWith('/')) throw createError({ statusCode: 400, statusMessage: 'excludes: relative globs' })
+      createTemplate(b.template)
+      const job: Job = { id: 'inline', title: 'template.create', target: b.template, state: 'running', log: [], started: new Date().toISOString() }
+      try {
+        const files = await copyToTemplate(src, b.template, [], excludes, job)
+        audit(actorOf(event), 'template.create', b.template, { from: b.from, files })
+        return { ref: b.template, files, sanitized: [] }
+      } catch (e) {
+        rmSync(templateDir(b.template), { recursive: true, force: true })
+        throw e
+      }
+    }
     const r = createTemplate(b.template, b.from)
     audit(actorOf(event), 'template.create', b.template, { from: b.from, files: r.files })
     return r

@@ -102,6 +102,22 @@ craftdeck controls game servers – whoever can use it can run console commands.
 - Bridge jars in static services are never swapped while they run and never without the admin's decision.
   See [updates](updates.md).
 
+## Remote nodes
+
+- The panel reaches a [remote node](nodes.md) only over SSH: its own ed25519 key per node, the node's host key pinned
+  at the first connection and checked on every one after (`StrictHostKeyChecking=yes`, no user SSH config, no SSH
+  agent). As root, the installation creates a user `craftdeck` for the agent and the servers.
+- The node agent listens on `127.0.0.1` only and accepts nothing without its agent token (mode 600 on both machines);
+  it answers only its own routes and the server pages of its services.
+- From a node, the panel machine is reachable only through the node's tunnel, and there only `/api/v1/sdk/*` with
+  the token of a service of that node. A compromised node cannot use the panel's API, UI or API token.
+- A node gets what its services need: the forwarding secret, the LuckPerms database credentials (while permissions
+  are on; the database is reached through the tunnel, it is not opened to the network) and the `envFiles` of its
+  tasks. Answers of an agent are data for the panel: paths it reports are checked, files it stages come back without
+  symlinks or devices.
+- Downloads of the installation (Node.js, Eclipse Temurin) are checked against the SHA-256 that nodejs.org and the
+  Adoptium API publish.
+
 ## Processes
 
 - The panel runs as your user (systemd user service, `NoNewPrivileges`, 400 MB memory limit).

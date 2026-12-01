@@ -77,7 +77,7 @@ export async function luckpermsJar (platform: BridgePlatform, job: Job | null): 
   return target
 }
 
-function jarsIn (dir: string, platform: BridgePlatform): string[] {
+export function jarsIn (dir: string, platform: BridgePlatform): string[] {
   const p = join(dir, 'plugins')
   return existsSync(p) ? readdirSync(p).filter(f => LUCKPERMS_JAR[platform].test(f)) : []
 }
@@ -162,12 +162,13 @@ export function permissionsStatus () {
   const c = permissionsConfig()
   const services = getConfig().servers.filter(s => (s.task || isProxyType(s.type)) && software(s.type).luckperms).map((s) => {
     const platform = software(s.type).luckperms!
-    const jar = jarsIn(s.dir, platform).sort().pop() || null
+    const remote = isRemote(s)
+    const jar = remote ? remoteService(s)?.luckperms ?? null : jarsIn(s.dir, platform).sort().pop() || null
     const want = c.luckperms[platform]?.file || null
     const live = serviceStatus(s.id)?.server?.luckperms as { version?: string; server?: string } | undefined
     return {
-      service: s.id, name: s.name, type: s.type, running: !!javaPid(s.dir), context: permissionContext(s),
-      jar, wanted: want, current: !!jar && (!want || jar === want), envSourced: s.dynamic ? true : envSourced(s),
+      service: s.id, name: s.name, type: s.type, running: !!pidOf(s), context: permissionContext(s), node: s.node || 'local',
+      jar, wanted: want, current: !!jar && (!want || jar === want), envSourced: s.dynamic || remote ? true : envSourced(s),
       luckperms: live || null, contextOk: live ? live.server === permissionContext(s) : null
     }
   })

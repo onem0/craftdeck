@@ -5,7 +5,7 @@ const en = {
   common: {
     save: 'Save', cancel: 'Cancel', delete: 'Delete', edit: 'Edit', add: 'Add', reload: 'Reload', refresh: 'Refresh',
     yes: 'Yes', no: 'No', on: 'On', off: 'Off', error: 'Error', done: 'Done', saved: 'Saved', loading: 'Loading …', search: 'Search',
-    running: 'running', stopped: 'stopped', starting: 'starting', online: 'online', offline: 'offline', none: 'none', actions: 'Actions',
+    running: 'running', stopped: 'stopped', starting: 'starting', online: 'online', offline: 'offline', none: 'none', actions: 'Actions', unreachable: 'node unreachable',
     start: 'Start', stop: 'Stop', restart: 'Restart', confirm: 'Confirm', close: 'Close', details: 'Details', name: 'Name', value: 'Value',
     restartRequired: 'Restart needed for the change to take effect', players: 'Players', version: 'Version', unknown: 'unknown', enabled: 'enabled', disabled: 'disabled',
     open: 'open', closed: 'closed', raw: 'Raw', form: 'Form', back: 'Back', next: 'Next', create: 'Create', server: 'Server', all: 'All'
@@ -71,7 +71,22 @@ const en = {
     noNetwork: 'No proxy running – dynamic services are only kept running with autostart.',
     notProxied: '{s} services cannot sit behind the proxy: each one is a server of its own with online mode on its port from the node\'s port range, and players connect to it directly. No craftdeck bridge, LuckPerms, plugins, autoscaling or RCON (commands go to the console).',
     noBridge: '{s} cannot load the craftdeck bridge: plugins on its services cannot use the SDK (the proxy still tracks their players).',
-    fabricHint: 'Fabric services get FabricProxy-Lite and the Fabric API (Velocity forwarding). They run without the craftdeck bridge (no SDK modules on the service; the proxy still tracks their players) and without LuckPerms.'
+    fabricHint: 'Fabric services get FabricProxy-Lite and the Fabric API (Velocity forwarding). They run without the craftdeck bridge (no SDK modules on the service; the proxy still tracks their players) and without LuckPerms.',
+    node_: 'Node (machine)'
+  },
+  nodes: {
+    add: 'Add node', thisMachine: 'this machine', install: 'Install', repair: 'Repair / reinstall', reconnect: 'Reconnect', key: 'SSH key', remove: 'Remove node',
+    status: { online: 'online', offline: 'offline', connecting: 'connecting', error: 'no connection', notInstalled: 'not installed' },
+    id: 'Id (e.g. contabo)', host: 'SSH host (IP or name)', sshPort: 'SSH port', user: 'SSH user for the installation', userHint: 'root: craftdeck creates a user "craftdeck" for the agent and the servers. Another user: it needs tmux, rsync and curl (or passwordless sudo).',
+    address: 'Address for the proxy', addressHint: 'How the proxy (on this machine) reaches the servers of the node – its public IP, or better a Tailscale/WireGuard IP. Empty: the SSH host.',
+    bindAddress: 'Servers listen on', bindAddressHint: 'IP of the node the servers behind the proxy bind to – empty: all interfaces (then only allow the proxy in the firewall of the node).',
+    addressShort: 'public IP, or the node\'s Tailscale/WireGuard IP', bindAddressShort: 'empty: the default', allInterfaces: 'all interfaces',
+    dir: 'Folder on the node', ram: 'RAM budget for servers (MB)',
+    step1: '1. Put the panel\'s key on the node – run this there as {user}:', step2: '2. Install – the panel connects over SSH, installs what is missing (tmux, rsync, Java, Node.js), copies craftdeck and starts the node agent.',
+    notInstalled: 'Not installed yet: put the SSH key on the node, then Install.',
+    removeConfirm: 'Remove node {id}? Its tasks and services must be gone. The agent on the node is stopped and removed too; its folder stays.',
+    hostKey: 'Host key', agent: 'agent', free: 'free', copied: 'Copied',
+    proxyHint: 'Servers on other nodes are reached by the proxy over the network: put the node close to the proxy (same LAN or data center) – every packet goes player → proxy → node.'
   },
   modules: {
     title: 'Modules', none: 'No module yet. Plugins that use the craftdeck SDK appear here when a server with them connects.', settings: 'Settings', actions: 'Actions', status: 'Status',

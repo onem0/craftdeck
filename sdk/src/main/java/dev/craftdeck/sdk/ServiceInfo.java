@@ -9,7 +9,7 @@ import java.util.List;
  * @param task    task name, e.g. "Lobby"
  * @param groups  groups of the task, the first one is the main group
  * @param type    server software: paper | purpur | folia | fabric | vanilla | velocity
- * @param state   prepared | starting | running | stopping | stopped | crashed
+ * @param state   prepared | starting | running | stopping | stopped | crashed | unreachable (its remote node does not answer)
  * @param players players on the service (reported by the proxy bridge)
  * @param maintenance the task, a group of it or the whole network is in maintenance
  * @param proxied the service is reached through the proxy (a Minecraft server with Velocity forwarding – not the proxy
