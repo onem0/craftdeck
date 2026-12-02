@@ -5,6 +5,40 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- **Backups** (Backups page, server tab *Backups*, `craftdeck backup`, [docs/backups.md](docs/backups.md)):
+  - **Targets:** a local folder, S3 (AWS, Cloudflare R2, Wasabi, MinIO, Backblaze, Hetzner …), Samba/SMB, SFTP (host
+    key pinned), WebDAV/Nextcloud, Google Drive, OneDrive, Dropbox (sign-in from the panel, also when the browser runs
+    on another machine). Every target is tested when it is added.
+  - **Plans:** servers, templates (all or single ones), craftdeck's own data (config, database, secrets, node keys)
+    and the LuckPerms database to one to three targets.
+  - **Two modes:** incremental (restic: the first backup copies everything, later ones only what changed,
+    deduplicated across servers, encrypted, every backup restorable and deletable on its own) or a complete
+    `.tar.gz`/`.tar.zst` archive every time (opens without craftdeck).
+  - **Which files:** everything, `@worlds`, `@plugins`, `@configs` or your own paths/globs, with excludes (defaults
+    leave out logs, caches, libraries).
+  - **Schedules:** hourly, every 6 hours, daily, weekly or cron; a run missed while the panel was off is made up.
+  - **Retention (GFS):** last N plus N hours/days/weeks/months/years, every value free (e.g. 14 days, 8 weeks), with
+    a preview of how many backups that keeps. The same rules as restic, also for archives.
+  - Running servers: saving is paused while their files are read (or stop → back up → start).
+  - One backup at a time; weekly `restic check`, daily `prune`, used space per target.
+  - **Restore:** of whole servers or chosen folders/files (incremental backups can be browsed), with stop, a safety
+    backup first and a start afterwards. Only what the backup holds is replaced. Templates, LuckPerms (with
+    networksync) and craftdeck itself (applied on a panel restart) can be restored too.
+  - **Downloads** as ZIP or archive.
+  - **Recovery kit** per target (settings, credentials, key) with a reminder until it is stored somewhere else;
+    importing a kit brings a target and its backups back (e.g. on a new machine).
+  - **Safety backups** before restores, server software updates, plugin updates and Modrinth installs (optionally
+    world changes): incremental into `backups/safety`, the last 5 per server, not again within 10 minutes. If one
+    fails, the action does not run. The same for the panel, CLI, automation, MCP and `/cloud exec`.
+  - Services on **remote nodes**: to S3/SMB/SFTP/WebDAV the node writes directly (the agent gets the credentials for
+    one run only); for local folders and cloud drives the panel copies them into a mirror first.
+  - Automation action *Backup plan*.
+  - MCP permissions *Read backups* and *Back up now* (limited to plans) with the tools `list_backups`,
+    `list_backup_runs` and `run_backup`.
+  - `/cloud exec backup status|list|runs|run|plans|targets|files`.
+  - API `/api/v1/backups/*`.
+  - restic 0.20.0 and rclone 1.76.0 are downloaded on first use (SHA-256 fixed in craftdeck).
+- The node installation also installs `bzip2` and `zstd` (needed for backups) when it may.
 - **Remote nodes:** more machines for services (a VPS, another Pi) next to the panel machine – Cloud → Nodes → Add
   node, put the shown key into `authorized_keys` on the machine, Install. The panel installs a craftdeck agent over
   SSH: its own key per node, the host key pinned at the first connection, as root a user `craftdeck` for the agent and

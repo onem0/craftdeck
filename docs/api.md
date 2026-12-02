@@ -74,11 +74,11 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `GET` | `/api/v1/servers/:id/update` | Build check of the server jar (Paper, Purpur, Folia, Velocity) |
 | `POST` | `/api/v1/servers/:id/update` | Install the latest stable build of the same version (old jar kept) (job) |
 | `POST` | `/api/v1/servers/register` | Register an existing server directory (body: id, name, type paper\|purpur\|folia\|fabric\|vanilla\|velocity, role, dir, tmux, port, velocityName?) |
-| `GET` | `/api/v1/software` | Server software craftdeck can run (type, label, behind the proxy, bridge, LuckPerms, plugins/mods, source) |
-| `GET` | `/api/v1/software/:type/versions` | Versions of a server software, newest first (vanilla/Fabric: releases) |
 | `DELETE` | `/api/v1/servers/:id/registry` | Unregister a server from the panel (files and process are not touched) |
 | `GET` | `/api/v1/wizard/options` | Data for the new-server wizard (server software, Paper versions, free ports) |
-| `POST` | `/api/v1/servers` | Create a new server (wizard; body: id, name, type paper\|purpur\|folia\|fabric\|vanilla, mcVersion, memory like `2G` or `512M`, …) (job) |
+| `GET` | `/api/v1/software` | Server software craftdeck can run (type, label, proxy support, bridge, plugins/mods) |
+| `GET` | `/api/v1/software/:type/versions` | Versions of a server software, newest first (Vanilla/Fabric: releases) |
+| `POST` | `/api/v1/servers` | Create a new server (wizard; body: id, name, type paper\|purpur\|folia\|fabric\|vanilla, mcVersion, memory, …) (job) |
 | `DELETE` | `/api/v1/servers/:id` | Remove a server: stop, unregister, archive the directory (body: confirm = id) (job) |
 | `GET` | `/api/v1/servers/:id/plugins` | Installed plugins (enabled + plugins-disabled) |
 | `POST` | `/api/v1/servers/:id/plugins/:file/enable` | Enable a plugin (move from plugins-disabled) – restart needed |
@@ -123,7 +123,7 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `DELETE` | `/api/v1/cloud/groups/:name` | Delete a group (not used by a task) |
 | `GET` | `/api/v1/cloud/tasks` | Tasks |
 | `GET` | `/api/v1/cloud/tasks/:name` | One task with its services |
-| `POST` | `/api/v1/cloud/tasks` | Create a task (body: TaskEntry fields; Paper tasks need eula: true) |
+| `POST` | `/api/v1/cloud/tasks` | Create a task (body: TaskEntry fields; Minecraft server tasks need eula: true) |
 | `PUT` | `/api/v1/cloud/tasks/:name` | Change a task (fields of TaskEntry; applies to new services and on the next start) |
 | `DELETE` | `/api/v1/cloud/tasks/:name` | Delete a task (its dynamic services must be gone; static servers stay as plain servers) |
 | `POST` | `/api/v1/cloud/tasks/:name/launch` | Start one more service of the task (job) – within maxServices and the RAM budget |
@@ -158,7 +158,7 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `POST` | `/api/v1/sdk/subscribe` | SDK: listen to a channel (body: channel) |
 | `POST` | `/api/v1/sdk/send` | SDK: send a player to group:NAME or service:NAME (body: uuid, target) |
 | `POST` | `/api/v1/sdk/setting` | SDK: change one module setting from the game (body: module, scope, key, value) |
-| `POST` | `/api/v1/sdk/admin` | SDK (proxy services only): an in-game admin action of /cloud (body: actor {kind: player\|console, name}, op request {method, path, query, body} \| exec {args[]} \| audit {action, target, ok, message}, command) – recorded in the audit log; see [commands.md](commands.md) |
+| `POST` | `/api/v1/sdk/admin` | SDK (proxy services only): an in-game admin action of /cloud (body: actor {kind: player\|console, name}, op request {method, path, query, body} \| exec {args[]} \| audit {action, target, ok, message}, command) – recorded in the audit log |
 | `POST` | `/api/v1/sdk/icons` | SDK (proxy services only): server list icons by id (body: ids[], at most 100) – returns {icons: {id: base64 PNG}} |
 | `POST` | `/api/v1/sdk/bye` | SDK: the service shuts down |
 | `GET` | `/api/v1/modules` | Modules reported by connected services (settings, actions, status) |
@@ -174,11 +174,6 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `GET` | `/api/v1/cloud/network` | Network view: services, groups, players (as the SDK sees it) |
 | `GET` | `/api/v1/events` | Recent network events (query: since) – or a live stream with ?stream=1 (server-sent events) |
 | `POST` | `/api/v1/players/:uuid/send` | Send a player to group:NAME or service:NAME (body: target) |
-| `GET` | `/api/v1/proxy/placeholders` | Placeholders for server list, tab list and maintenance texts: built-in ones and the ones plugins report |
-| `GET` | `/api/v1/proxy/icons` | Server list icons (id, name, bytes, created, used by the stored settings, data = base64 PNG); icons nothing uses are removed after a day |
-| `PUT` | `/api/v1/proxy/icons` | Upload a server list icon: raw body, a 64×64 PNG of at most 20 KB (the panel scales other images before); query name – returns its id for motd.icons, motd.variants[].icon and maintenance.icon |
-| `PUT` | `/api/v1/proxy/icons/:id` | Rename a server list icon (body: name) |
-| `DELETE` | `/api/v1/proxy/icons/:id` | Delete a server list icon (refused while a stored setting uses it) |
 | `GET` | `/api/v1/system/version` | Running craftdeck version (id, commit) and whether its startup went through – used as health check |
 | `GET` | `/api/v1/updates` | Update status: installed version, channel, available update (notes / commits), installed versions, bridges |
 | `POST` | `/api/v1/updates/check` | Check the update channel now |
@@ -188,10 +183,57 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `PUT` | `/api/v1/updates/settings` | Update settings (body: channel, repo, repoUrl, apiBase, sourceDir, branch, intervalMinutes, autoInstall, window, prerelease, keep, skip) |
 | `GET` | `/api/v1/updates/bridges` | Bridge plugin of every service compared with the one this craftdeck version ships |
 | `POST` | `/api/v1/updates/bridges/:id` | Update the bridge of a service (body: mode now\|on-restart\|cancel, warnSeconds) – "now" restarts it with the usual warning (job) |
+| `POST` | `/api/v1/updates/rolling/:task` | Replace the dynamic services of a task that run an outdated bridge (empty first, new service before the old one stops; body: warnSeconds) (job) |
+| `GET` | `/api/v1/setup` | Setup state: done, EULA accepted, proxy (port, addresses), lobby, what is still missing |
+| `POST` | `/api/v1/setup/proxy` | Create and start the default proxy (body: port, default 25565 or the next free one) – only when there is no proxy (job) |
+| `POST` | `/api/v1/setup` | Finish the setup (body: eula: true, proxyPort, lobbyMemory, createProxy) – creates what is missing: default proxy, lobby group/template/task (job) |
+| `GET` | `/api/v1/permissions` | Permissions status: enabled, LuckPerms version, storage (without password), per service: jar, context, LuckPerms live |
+| `PUT` | `/api/v1/permissions/settings` | Change permission settings (body: enabled, storage {type, address, database, username, credentialsFile}, messaging, syncMinutes, password) – applied on the next start of each service |
+| `GET` | `/api/v1/permissions/luckperms/latest` | Newest LuckPerms releases on Modrinth (paper, velocity) |
+| `POST` | `/api/v1/permissions/luckperms` | Use a LuckPerms version (body: version, default the newest) – downloaded (sha512) and installed on the next start of each service |
+| `POST` | `/api/v1/permissions/container` | Create a PostgreSQL container (Docker) for LuckPerms on 127.0.0.1 (body: port, default 5432 or the next free one) (job) |
+| `GET` | `/api/v1/permissions/overview` | LuckPerms on the proxy: server, version, messaging, groups (weight, prefix, parents), tracks |
+| `GET` | `/api/v1/permissions/groups/:group` | A group: nodes with contexts and expiry, weight, display name |
+| `GET` | `/api/v1/permissions/users` | Players with groups or own nodes |
+| `GET` | `/api/v1/permissions/users/:user` | A player (name or UUID): primary group, groups, own nodes |
+| `GET` | `/api/v1/permissions/who` | Who has a node (query: node) – groups and players with it, groups that inherit it |
+| `GET` | `/api/v1/permissions/check` | Effective value of a node for a player on every running service (query: user, node) – proxy and each Paper service ask their own LuckPerms |
+| `POST` | `/api/v1/permissions/apply` | Change permissions through LuckPerms on the proxy (body: op + fields, e.g. {op:"group.node.set", group, node, value, contexts:{server}, duration}) |
+| `GET` | `/api/v1/proxy/placeholders` | Placeholders for server list, tab list and maintenance texts: built-in ones and the ones plugins report |
+| `GET` | `/api/v1/proxy/icons` | Server list icons (id, name, bytes, created, used by the stored settings, data = base64 PNG); icons nothing uses are removed after a day |
+| `PUT` | `/api/v1/proxy/icons` | Upload a server list icon: raw body, a 64×64 PNG of at most 20 KB (the panel scales other images before); query name – returns its id for motd.icons, motd.variants[].icon and maintenance.icon |
+| `PUT` | `/api/v1/proxy/icons/:id` | Rename a server list icon (body: name) |
+| `DELETE` | `/api/v1/proxy/icons/:id` | Delete a server list icon (refused while a stored setting uses it) |
 | `GET` | `/api/v1/mcp` | MCP server: on/off, endpoint URLs, the permission catalogue (with tools and limits), tokens (without secrets), known targets |
 | `PUT` | `/api/v1/mcp` | Switch the MCP server on or off (body: enabled) |
 | `POST` | `/api/v1/mcp/tokens` | Create an MCP token (body: name, permissions {id: {targets?, limits?}}, expires?, enabled?) – the token is returned once |
 | `PUT` | `/api/v1/mcp/tokens/:id` | Change an MCP token (body: name, permissions, expires, enabled) – applies to its next request |
 | `POST` | `/api/v1/mcp/tokens/:id/regenerate` | New secret for an MCP token (same permissions; the old one stops working) – returned once |
 | `DELETE` | `/api/v1/mcp/tokens/:id` | Delete an MCP token (it stops working at once) |
-| `POST` | `/api/v1/updates/rolling/:task` | Replace the dynamic services of a task that run an outdated bridge (empty first, new service before the old one stops; body: warnSeconds) (job) |
+| `GET` | `/api/v1/backups` | Backups: targets, plans (next and last run), safety settings, recent runs, warnings |
+| `GET` | `/api/v1/backups/types` | Kinds of targets and their fields, include shortcuts, default excludes, the retention preset |
+| `POST` | `/api/v1/backups/targets` | New target (body: name, type, path, options, secrets, key?): tested, repository created (job) |
+| `PUT` | `/api/v1/backups/targets/:id` | Change a target (body: name, path, options, secrets – empty secrets are kept) (job) |
+| `DELETE` | `/api/v1/backups/targets/:id` | Remove a target from craftdeck (its backups stay where they are; the key is kept in the archive) |
+| `POST` | `/api/v1/backups/targets/:id/test` | Write, read and delete a test file at the target |
+| `POST` | `/api/v1/backups/targets/:id/check` | Check the repository of a target (body: readData – also read 5 % of the data) (job) |
+| `POST` | `/api/v1/backups/targets/:id/refresh` | List the backups at the target again |
+| `GET` | `/api/v1/backups/targets/:id/kit` | Recovery kit of a target: settings, credentials and the key of its repository (keep it somewhere else!) |
+| `POST` | `/api/v1/backups/targets/:id/kit-confirmed` | Mark the recovery kit of a target as stored safely |
+| `POST` | `/api/v1/backups/targets/:id/reset-host-key` | SFTP: forget the pinned host key (the next test pins the new one) |
+| `POST` | `/api/v1/backups/kit` | Import a recovery kit (body: the kit) – the target with its key, e.g. on a new installation (job) |
+| `POST` | `/api/v1/backups/plans` | New plan (body: name, sources, include, exclude, mode, compression, targets, schedule, retention, consistency) |
+| `PUT` | `/api/v1/backups/plans/:id` | Change a plan |
+| `DELETE` | `/api/v1/backups/plans/:id` | Delete a plan (its backups stay at the targets) |
+| `POST` | `/api/v1/backups/plans/:id/run` | Run a plan now (body: sources – only these of its sources) (job) |
+| `POST` | `/api/v1/backups/retention-preview` | What a retention keeps with a schedule (body: retention, cron, timezone): number of backups and the oldest |
+| `GET` | `/api/v1/backups/runs` | Backup and restore runs (query: plan, source, target, kind, limit, before) |
+| `GET` | `/api/v1/backups/snapshots` | Backups at the targets as last listed (query: source, target, refresh=1 lists the targets again) |
+| `GET` | `/api/v1/backups/files` | One folder of an incremental backup (query: target, snapshot, path) |
+| `GET` | `/api/v1/backups/download` | Download a backup: an incremental one (or a folder/file of it) as ZIP, an archive as it is (query: target, snapshot, path) |
+| `POST` | `/api/v1/backups/restore` | Restore a backup (body: target, snapshot, paths, start, warnSeconds, safety, into): servers are stopped, backed up first and started again (job) |
+| `PUT` | `/api/v1/backups/safety` | Safety backups before risky actions (body: enabled, target, keepLast, minIntervalMinutes, on) |
+| `POST` | `/api/v1/backups/safety/seed` | A first safety backup of every static server now (body: servers – only these) (job) |
+| `POST` | `/api/v1/backups/oauth/start` | Sign in to a cloud drive (body: type drive\|onedrive\|dropbox, clientId, clientSecret): the address to open |
+| `POST` | `/api/v1/backups/oauth/finish` | Finish the sign-in (body: session, redirect – the address the browser was sent to): the token for the new target |
+| `POST` | `/api/v1/backups/oauth/cancel` | Cancel a sign-in |

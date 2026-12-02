@@ -21,7 +21,7 @@ craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1
   server list | info <id>
   server start|stop|restart <id> [--warn S] stop/restart warn players and wait S seconds (default from settings)
   server kill <id>                         force stop: kills a server that does not react to stop (unsaved data is lost)
-  server cmd <id> "<command>"              Paper: RCON with output, Velocity: console
+  server cmd <id> "<command>"              Minecraft servers: RCON with output, Velocity: console
   server console <id> "<command>"          type into the console (output goes to the log)
   server logs <id> [--tail N] [--file F]   latest.log (or an archived log)
   server props <id> [key]                  server.properties
@@ -102,6 +102,17 @@ craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1
   api <GET|POST|PUT|DELETE> <path> [json]   raw API access, e.g. craftdeck api GET /servers/main
   routes                                    list all API routes
   version                                   running craftdeck version (id, commit) and this CLI's version
+  setup                                     first-run state (proxy, lobby, EULA) – asks interactively when needed
+  setup --eula [--proxy-port P] [--lobby-memory 1G]   accept the Minecraft EULA (https://aka.ms/MinecraftEULA), create what is missing
+  setup proxy [--port P]                    create the default proxy (only when there is none)
+  perms status | enable | disable           network permissions (LuckPerms on every service, docs/permissions.md)
+  perms storage key=value ... | password (stdin) | luckperms [version] | container [--port 5432]
+  perms groups | group <g> [create|delete|set <node> [true|false]|unset <node>|parent add|remove <p>|weight <n>
+                 |prefix|suffix <text> [--priority N]|meta set <k> <v>|meta unset <k>|displayname <text>]
+  perms users | user <name> [group add|remove <g>|set <node> [true|false]|unset <node>|primary <g>|promote|demote <track>]
+       node options: --server S --world W --duration 7d|12h|30m (temporary)
+  perms who <node> | check <player> <node>  who has a node | effective value on every service
+  perms tracks | track <t> [create|delete|append <g>|remove <g>]
   proxy get | set key=value ...             server list, tab list and maintenance texts (bridge settings, docs/proxy.md)
   proxy placeholders                        placeholders usable in those texts
   proxy icons                               server list icons (id, name, size, in use)
@@ -115,6 +126,28 @@ craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1
   update bridges                            bridge plugin of every service: current / outdated
   update bridge <service> now|on-restart|cancel [--warn S]   swap it (now = restart with the usual warning)
   update rolling <task> [--warn S]          replace dynamic services with an outdated bridge (empty ones first)
+  backup [status]                           targets, plans (next/last run), warnings (docs/backups.md)
+  backup target list | test <id> | check <id> [--read-data] | remove <id> | reset-host-key <id>
+  backup target add <id> --type local|s3|smb|sftp|webdav --path P [--name N] [--opt key=value ...] [--secret key=value ...]
+                    [--key K]               options/secrets per type: craftdeck api GET /backups/types (cloud drives: panel only)
+  backup target set <id> [--name N] [--path P] [--opt key=value ...] [--secret key=value ...]
+  backup kit <target> [--out file.json]     recovery kit (settings, credentials, key) – keep it somewhere else
+  backup kit-done <target>                  mark the kit as stored safely
+  backup kit import <file.json>             a target from a recovery kit (e.g. on a new installation)
+  backup plan list | show <id> | remove <id> | enable|disable <id>
+  backup plan add <name> --source server:ID|template:G/N|templates|craftdeck|luckperms [--source ...] --target ID [--target ...]
+                    [--mode incremental|archive] [--compression gzip|zstd] [--include @worlds|PATH|GLOB ...] [--exclude GLOB ...]
+                    [--cron "0 3 * * *" | --manual] [--keep last=0,hourly=0,daily=7,weekly=4,monthly=12,yearly=3] [--stop]
+  backup plan set <id> [same options; --source/--target/--include/--exclude replace the lists]
+  backup run <plan> [--source S ...]        back up now (only these sources of the plan)
+  backup list [--source S] [--target ID] [--refresh]   backups at the targets
+  backup runs [--plan ID] [--source S] [--limit N]     history of backups and restores
+  backup files <target> <snapshot> [path]   one folder of an incremental backup
+  backup restore <target> <snapshot> [--path P ...] [--start] [--no-safety] [--warn S] [--into SOURCE]
+                                           servers are stopped, backed up first (safety backup) and started again
+  backup download <target> <snapshot> [--path P] [--out FILE]
+  backup safety [on|off] [--keep N] [--interval MIN] [--target ID] [--before restore,serverUpdate,pluginUpdate,pluginInstall,worldChange]
+  backup seed [--server ID ...]             a first safety backup of every (or these) server(s)
 
 Global: --json (machine readable), --actor NAME (shown in the audit log), CRAFTDECK_URL, CRAFTDECK_TOKEN, CRAFTDECK_HOME
 ```

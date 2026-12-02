@@ -63,6 +63,8 @@ Each permission enables one or a few tools. The panel shows the risk of each one
 | `automation.read` | `list_automation_rules` | – | – |
 | `automation.run` ⚠ | `run_automation_rule` | rule ids or names | – |
 | `automation.toggle` | `set_automation_rule_enabled` | rule ids or names | – |
+| `backups.read` | `list_backups`, `list_backup_runs` | – | – |
+| `backups.run` | `run_backup` | plan ids or names | – |
 | `lp.read` | `get_permission_groups`, `get_player_permissions` | – | – |
 | `lp.user.group.add` ⚠ | `add_player_to_group` | LuckPerms groups | `contexts`, `maxDurationSeconds`, `players`, `protectedPlayers` |
 | `lp.user.group.remove` | `remove_player_from_group` | LuckPerms groups | `contexts`, `players`, `protectedPlayers` |
@@ -82,7 +84,7 @@ A list of names; `*` and `?` work as wildcards.
 - **Servers:** a server or service id (`main`), a glob (`lobby-*`), `task:NAME` (all services of a task, also the
   ones that start later) or `group:NAME`. So "whitelist add only on the lobby services" is `player.whitelist.add`
   limited to `task:Lobby`.
-- **Tasks, modules, LuckPerms groups, rules:** their names (rules also by id). `module.action` takes
+- **Tasks, modules, LuckPerms groups, rules, backup plans:** their names (rules also by id, plans by id). `module.action` takes
   `module/action` (`shop/reload`, `shop/*`) or a module id for all of its actions.
 - **Maintenance:** `network`, `group:NAME`, `task:NAME`.
 - **Destinations** of `send_player`: `group:NAME` or `service:NAME`.

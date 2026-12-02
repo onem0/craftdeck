@@ -32,7 +32,7 @@ the SDK, permissions and the panel stay on the panel machine.
 
 - On the panel machine: `ssh`, `ssh-keygen` and `rsync` (OpenSSH client, usually installed).
 - The node: Linux with systemd (x86_64 or arm64), reachable over SSH, and either
-  - **root** – craftdeck creates a user `craftdeck` that runs the agent and the servers, installs `tmux`, `rsync` and
+  - **root** – craftdeck creates a user `craftdeck` that runs the agent and the servers, installs `tmux`, `rsync`, `bzip2`, `zstd` and
     `curl` with the package manager (apt, dnf, yum, pacman, zypper) and enables linger for it, or
   - **another user** with `tmux`, `rsync`, `curl` installed (or passwordless `sudo`) and linger enabled
     (`loginctl enable-linger <user>` as root), so the agent keeps running when nobody is logged in.
@@ -74,7 +74,11 @@ prepared and run there; everything else is the same as on the panel machine:
 - the bridge on the services (SDK, modules, settings, player tracking), LuckPerms with the network database,
 - the server pages: console, logs, players, `server.properties`, files, plugins and Modrinth, worlds, JVM,
 - the proxy registers the services of the node – dynamic ones, and static ones once the proxy runs the current
-  bridge (**Updates** page; static services of the panel machine stay in `velocity.toml`).
+  bridge (**Updates** page; static services of the panel machine stay in `velocity.toml`),
+- [backups](backups.md) of static services: to S3, SMB, SFTP and WebDAV the node writes directly (the agent gets the
+  target's credentials for one run only); for local folders and cloud drives the panel copies the service into a
+  mirror first. Restores the same way. Backups need `bzip2` on the node (installed with the packages when the
+  installation may).
 
 Not on a remote node: the proxy itself, and adopting an existing server folder (`staticDir`, `staticServiceId`) –
 both only on the panel machine. A task with services cannot move to another node; delete its services first.

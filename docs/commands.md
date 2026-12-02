@@ -102,6 +102,7 @@ what runs on the machine, or change the program:
 | `perms password`/`storage`/`container` | database credentials |
 | `update` (except `status`, `check`, `bridges`) | installing or rolling back the program |
 | `kv` | raw storage of modules |
+| `backup` (except `status`, `list`, `runs`, `run`, `plans`, `targets`, `files`) | restores, downloads (files of the panel machine), recovery kits (keys), targets and plans ([backups.md](backups.md)) |
 | the flags `--actor`, `--password` | the actor is always the player; no secrets in chat |
 
 The check parses the arguments exactly like the CLI (flags with values, aliases like `updates`), and it is a list of

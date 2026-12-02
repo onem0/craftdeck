@@ -49,6 +49,13 @@ reload.
   pinned host key, a `craftdeck` user, Java/Node.js if missing) and runs their services like local ones – templates
   by rsync, jars downloaded on the node, console/files/plugins/worlds in the panel, restart policies and autoscaling;
   the proxy reaches them directly. A node only reaches the SDK of the panel, never its API ([docs/nodes.md](docs/nodes.md)).
+- **Backups** – servers, templates, craftdeck's own data and the LuckPerms database to a local folder, S3, Samba,
+  SFTP, WebDAV/Nextcloud, Google Drive, OneDrive or Dropbox (1–3 targets per plan): incremental (restic –
+  deduplicated, encrypted, every backup restorable on its own) or complete archives, schedules, GFS retention
+  (days/weeks/months/years, freely set), worlds/plugins/configs or your own globs, saving paused while running
+  servers are read. Automatic safety backups before updates, plugin installs and restores; restore of whole servers or
+  single folders and files, downloads, a recovery kit for the keys; services on remote nodes back up directly
+  ([docs/backups.md](docs/backups.md)).
 - **Restart policies** like CloudNet – `always` / `on-crash` / `never`, delay, maximum restarts per time window,
   behaviour in maintenance; per group, task and service. Dynamic services are replaced by fresh ones, static ones
   restarted. Deliberate stops are always respected.
@@ -88,6 +95,7 @@ reload.
 | ![Cloud](docs/screenshots/cloud.png) | ![Module settings](docs/screenshots/module.png) |
 | ![Console](docs/screenshots/server-console.png) | ![Templates](docs/screenshots/templates.png) |
 | ![Proxy: server list](docs/screenshots/proxy.png) | ![Permissions](docs/screenshots/permissions.png) |
+| ![Backups](docs/screenshots/backups.png) | ![Automation](docs/screenshots/automation.png) |
 
 ## Install
 
@@ -137,6 +145,7 @@ See [docs/updates.md](docs/updates.md).
 - [Proxy](docs/proxy.md) – server list texts and icons with conditions, tab list, maintenance, placeholders
 - [MCP server](docs/mcp.md) – tokens with per-tool permissions for AI assistants, limits, connecting clients
 - [In-game commands](docs/commands.md) – `/cloud`: sub commands, permissions, exec allowlist, security
+- [Backups](docs/backups.md) – targets, plans, incremental vs. archive, retention, safety backups, restores, recovery kit
 - [Updates](docs/updates.md) – channels, what happens on an update, rollback, bridges, program vs. network folder
 - [CLI](docs/cli.md) · [HTTP API](docs/api.md) · [Security](docs/security.md) · [Development](docs/development.md)
 
@@ -154,6 +163,7 @@ See [docs/updates.md](docs/updates.md).
 | `extraPriority[]` | other tmux sessions that should get less CPU (e.g. a heavy background job) |
 | `updates` | update channel and settings, see [docs/updates.md](docs/updates.md) |
 | `mcp.enabled` | MCP server at `/mcp` on/off (tokens are in the database), see [docs/mcp.md](docs/mcp.md) |
+| `backups` | backup targets (without credentials – those are in `secrets/backup/`), plans and safety backups, see [docs/backups.md](docs/backups.md) |
 
 Paths inside the network folder are stored relative to it, so the folder can be moved as a whole.
 

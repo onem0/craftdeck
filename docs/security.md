@@ -118,6 +118,25 @@ craftdeck controls game servers – whoever can use it can run console commands.
 - Downloads of the installation (Node.js, Eclipse Temurin) are checked against the SHA-256 that nodejs.org and the
   Adoptium API publish.
 
+## Backups
+
+- Credentials of backup targets are only in `secrets/backup/rclone.conf` (mode 600; passwords in rclone's obscured
+  form), the keys of the restic repositories in `secrets/backup/<target>.key` (mode 600) – never in `config.json`, API
+  answers, the audit log or MCP. The recovery kit (credentials and key of one target) is only given out on request,
+  each download is in the audit log.
+- Incremental backups are encrypted with the target's key (restic, AES-256); archives are not – a plan that archives
+  "craftdeck itself" (secrets, node keys) shows a warning.
+- restic and rclone are downloaded from GitHub / downloads.rclone.org and checked against a SHA-256 fixed in craftdeck;
+  they run with an environment of their own (the key only as an environment variable, never on a command line).
+- SFTP targets: the host key is pinned on the first connection (`ssh-keyscan`) and checked on every one after.
+- Services on remote nodes back up directly to S3/SMB/SFTP/WebDAV targets: the agent gets the target's credentials
+  and key for that run only and removes them afterwards (also left-overs after a restart). Local folders and cloud
+  drives are written only by the panel.
+- Restores replace only what the backup holds, after a safety backup of the current state (or the replaced files go to
+  `archive/restore-replaced/`). Paths of restores are relative and checked to stay inside the server folder.
+- Safety backups before updates, plugin installs and restores are checked in the API itself – the same for panel,
+  CLI, automation, MCP and `/cloud exec`; when the safety backup fails, the action does not run.
+
 ## Processes
 
 - The panel runs as your user (systemd user service, `NoNewPrivileges`, 400 MB memory limit).
