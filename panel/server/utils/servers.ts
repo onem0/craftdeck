@@ -1,5 +1,5 @@
 // Status and lifecycle of the registered servers.
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { unzipSync, strFromU8 } from 'fflate'
 
@@ -186,7 +186,7 @@ export async function sendConsole (s: ServerEntry, command: string): Promise<voi
 export async function command (s: ServerEntry, cmd: string): Promise<string | null> {
   const rn = remoteNodeOf(s)
   if (rn) return remoteCommand(rn, s, oneLine(cmd, 4000), 'auto')
-  if (isGameServer(s) && rconInfo(s).enabled) return rcon(s, cmd)
+  if (isGameServer(s) && (rconInfo(s).enabled || IS_AGENT)) return rcon(s, cmd) // agent without RCON: output from the log
   await sendConsole(s, cmd)
   return null
 }
@@ -354,6 +354,9 @@ export async function startServer (s: ServerEntry, job: Job): Promise<void> {
       if (isGameServer(s)) {
         const r = rconInfo(s)
         for (let k = 0; r.enabled && k < 60 && !isListening(r.port); k++) await sleep(1000)
+        // a node agent's service without RCON: its console answers once the server is done starting (the game port
+        // opens much earlier) – commands with output (console + log) work from then on
+        if (IS_AGENT && !r.enabled && !(await startDone(s, 180, job))) jobLog(job, `${s.name}: no "Done" in its log yet – commands may be answered late`)
       }
       jobLog(job, `${s.name} is ready (port ${s.port})`)
       pendingRestart.delete(s.id)
@@ -364,6 +367,32 @@ export async function startServer (s: ServerEntry, job: Job): Promise<void> {
     await sleep(1000)
   }
   throw new Error(`${s.name} did not open port ${s.port} within 300 s`)
+}
+
+/** Waits (up to maxS seconds) for Minecraft's "Done (…)! For help" line in logs/latest.log; false if it did not come. */
+async function startDone (s: ServerEntry, maxS: number, job: Job): Promise<boolean> {
+  const f = join(s.dir, 'logs', 'latest.log')
+  let pos = 0
+  let tail = ''
+  for (let i = 0; i < maxS; i++) {
+    if (!javaPid(s.dir)) return false
+    try {
+      const size = statSync(f).size
+      if (size < pos) pos = 0
+      if (size > pos) {
+        const len = Math.min(size - pos, 1024 * 1024)
+        const buf = Buffer.alloc(len)
+        const fd = openSync(f, 'r')
+        try { readSync(fd, buf, 0, len, pos) } finally { closeSync(fd) }
+        pos += len
+        tail = (tail + buf.toString('utf8')).slice(-4096)
+        if (/\]: Done \(\d/.test(tail) || /\]: Done \(/.test(buf.toString('utf8'))) return true
+      }
+    } catch {}
+    if (i === 15) jobLog(job, `waiting for ${s.name} to finish starting …`)
+    await sleep(1000)
+  }
+  return false
 }
 
 export async function restartServer (s: ServerEntry, job: Job, warnSeconds?: number): Promise<void> {

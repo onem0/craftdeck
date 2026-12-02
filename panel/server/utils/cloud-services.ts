@@ -276,7 +276,8 @@ export async function buildServiceDir (entry: ServerEntry, task: TaskEntry, job:
   const props: Record<string, string> = {}
   for (const g of groups) Object.assign(props, g.properties)
   Object.assign(props, task.properties)
-  const rconOn = proxied && !!entry.rconPort
+  // on a remote node RCON only on a loopback/private bind address (rconAllowedOn) – the agent reads the log otherwise
+  const rconOn = proxied && !!entry.rconPort && (!IS_AGENT || rconAllowedOn(node))
   Object.assign(props, {
     // behind the proxy: only reachable on the node's bind address; vanilla services are their own public servers
     'server-ip': proxied ? serviceBindAddress(node) : '',

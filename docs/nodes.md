@@ -99,7 +99,12 @@ node is back, the panel takes up where it was; a restart of the panel or of the 
 - With a public address, allow the node's game port range only from the proxy's IP in the node's firewall. Services
   behind the proxy refuse players that do not come through it (Velocity modern forwarding), but they need not be
   visible at all.
-- RCON listens on `127.0.0.1` of the node only; the panel uses it through the agent.
+- RCON: Minecraft binds it to the same address as the game port. On a node whose services listen on a public
+  address (the default without `bindAddress`) RCON stays **off**; the agent types commands into the console and reads
+  their answer from the log, so command output, TPS and gamerules still work. With a loopback or private
+  `bindAddress` (Tailscale, WireGuard, LAN) RCON is on. The panel always uses it through the agent.
+- LuckPerms on a node reaches the database through the tunnel; an address in the credentials file (written for the
+  panel machine) does not count there.
 - Vanilla services are servers of their own (online mode, all interfaces, port from the node's range) – as on the
   panel machine.
 

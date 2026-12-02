@@ -35,6 +35,18 @@ export function localDir (s: ServerEntry, what = 'this'): string {
   return s.dir
 }
 
+const PRIVATE_NETS = ['127.0.0.0/8', '::1/128', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10', 'fc00::/7']
+
+/**
+ * RCON listens on server-ip (Minecraft has no address of its own for it). On a remote node it is only switched on when
+ * the services bind to a loopback or private address (e.g. a Tailscale/WireGuard IP) – never on a public one; the
+ * agent then reads command output from the log instead.
+ */
+export function rconAllowedOn (n: NodeEntry): boolean {
+  const a = serviceBindAddress(n)
+  return !!a && PRIVATE_NETS.some(c => ipInCidr(a, c))
+}
+
 /** server-ip of a service behind the proxy on a node. */
 export function serviceBindAddress (n: NodeEntry): string {
   if (n.bindAddress !== undefined) return n.bindAddress

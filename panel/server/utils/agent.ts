@@ -5,7 +5,7 @@
 // in tmux, reports their processes, and answers the server pages the panel forwards (files, plugins, worlds, logs,
 // console). It decides nothing on its own: no cloud manager, no restart policies, no autostart (docs/nodes.md).
 import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { cpus, totalmem } from 'node:os'
 
@@ -190,9 +190,50 @@ export async function agentStart (id: string, tokenForService: string, job: Job)
   if (typeof tokenForService !== 'string' || tokenForService.length < 32) bad('token')
   const task = s.task ? cloud().tasks.find(t => t.name === s.task) : undefined
   if (task && existsSync(s.dir)) refreshStartSh(s, task)
+  // RCON never on a public address: a folder made before (or a node whose bind address changed) gets it switched off
+  const sp = join(s.dir, 'server.properties')
+  if (isGameServer(s) && existsSync(sp) && !rconAllowedOn(localNode()) && readProperties(s.dir)['enable-rcon'] === 'true') {
+    writeFileSync(sp, updatePropertiesText(readFileSync(sp, 'utf8'), { 'enable-rcon': 'false', 'rcon.password': null }), { mode: 0o600 })
+    jobLog(job, 'RCON switched off (the services of this node bind to a public address) – commands go to the console')
+  }
   writeServiceJson(s, tokenForService, agentSdkApi())
   rmSync(join(s.dir, '.craftdeck', 'last-exit'), { force: true })
   await startServer(s, job)
+}
+
+const consoleLocks = new Map<string, Promise<unknown>>()
+
+/**
+ * A command for a service without RCON: typed into its console (tmux), the answer read from logs/latest.log – what the
+ * log gets until it is quiet for a moment (at most timeoutMs), without the time/thread prefix. One at a time per service.
+ */
+export function consoleOutput (s: ServerEntry, command: string, timeoutMs = 3000): Promise<string> {
+  const run = async (): Promise<string> => {
+    const f = join(s.dir, 'logs', 'latest.log')
+    const size = () => { try { return statSync(f).size } catch { return 0 } }
+    const start = size()
+    await sendConsole(s, command)
+    const end = Date.now() + Math.min(timeoutMs, 10_000)
+    let last = start
+    let grewAt = 0
+    while (Date.now() < end) {
+      await sleep(80)
+      const now = size()
+      if (now < start) return '' // the log was rotated
+      if (now > last) { last = now; grewAt = Date.now() } else if (grewAt && Date.now() - grewAt > 300) break
+    }
+    if (last <= start) return ''
+    const len = Math.min(last - start, 256 * 1024)
+    const buf = Buffer.alloc(len)
+    const fd = openSync(f, 'r')
+    try { readSync(fd, buf, 0, len, start) } finally { closeSync(fd) }
+    return stripColors(buf.toString('utf8').split('\n').map(l => l.replace(/^\[\d{2}:\d{2}:\d{2}\] \[[^\]]*\/[A-Z]+\]: ?/, '')).join('\n').trim())
+  }
+  const prev = consoleLocks.get(s.id) || Promise.resolve()
+  const p = prev.catch(() => {}).then(run)
+  consoleLocks.set(s.id, p)
+  p.finally(() => { if (consoleLocks.get(s.id) === p) consoleLocks.delete(s.id) }).catch(() => {})
+  return p
 }
 
 function deploymentFilter (d: { template: string; includes?: string[]; excludes?: string[] }) {

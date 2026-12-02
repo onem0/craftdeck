@@ -36,7 +36,7 @@ def free_port():
 
 BASE = tempfile.mkdtemp(prefix="cdn-", dir="/var/tmp")
 HEAD, NODE, SSHD = f"{BASE}/head", f"{BASE}/node", f"{BASE}/sshd"
-PANEL_PORT, SSH_PORT, AGENT, SDK, DB = free_port(), free_port(), free_port(), free_port(), free_port()
+PANEL_PORT, SSH_PORT, AGENT, SDK, DB, FAKEDB = free_port(), free_port(), free_port(), free_port(), free_port(), free_port()
 NODE_ID = "t" + os.urandom(3).hex()
 UNIT = f"craftdeck-node-{NODE_ID}.service"
 procs = []
@@ -126,17 +126,40 @@ try:
     sshd = subprocess.Popen(["/usr/sbin/sshd", "-D", "-f", f"{SSHD}/config", "-E", f"{SSHD}/log"])
     procs.append(sshd)
 
-    # ---- the test panel
-    os.makedirs(HEAD)
+    # ---- a stand-in for the LuckPerms database on the panel machine (answers every connection with a banner)
+    import threading
+    dbsock = socket.socket()
+    dbsock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    dbsock.bind(("127.0.0.1", FAKEDB))
+    dbsock.listen(8)
+    def fake_db():
+        while True:
+            try:
+                c, _ = dbsock.accept()
+                c.sendall(b"FAKEDB\n")
+                c.close()
+            except OSError:
+                return
+    threading.Thread(target=fake_db, daemon=True).start()
+
+    # ---- the test panel (network permissions on; the credentials file sets an address of its own, like the one of
+    #      setup-luckperms-db.sh – on the node the tunnel address has to win)
+    os.makedirs(f"{HEAD}/secrets")
+    open(f"{HEAD}/secrets/luckperms.env", "w").write(f"LUCKPERMS_DATA_ADDRESS='127.0.0.1:{FAKEDB}'\nLUCKPERMS_DATA_PASSWORD='test'\n")
+    os.chmod(f"{HEAD}/secrets/luckperms.env", 0o600)
     json.dump({"version": 1, "panel": {"port": PANEL_PORT, "bind": ["127.0.0.1"]}, "setup": {"done": True},
                "updates": {"channel": "off", "branch": "main", "intervalMinutes": 0, "autoInstall": False, "window": "04:00-05:00", "prerelease": False, "keep": 2},
                "cloud": {"nodes": [{"id": "local", "name": "test", "address": "127.0.0.1", "ramBudgetMb": 2048, "portRange": [31400, 31449], "rconPortRange": [31450, 31499],
                                     "maxServices": 4, "servicesDir": f"{HEAD}/services", "tmuxPrefix": f"cdh{NODE_ID}"}], "groups": [], "tasks": [], "maintenance": False},
-               "servers": []}, open(f"{HEAD}/config.json", "w"))
+               "servers": [],
+               "permissions": {"enabled": True, "luckperms": {}, "messaging": "pluginmsg", "syncMinutes": 2,
+                               "storage": {"type": "postgresql", "address": f"127.0.0.1:{FAKEDB}", "database": "luckperms", "username": "luckperms", "credentialsFile": "secrets/luckperms.env", "container": None}}},
+              open(f"{HEAD}/config.json", "w"))
     start_panel()
 
     # ---- add and install the node
-    n = api("POST", "/cloud/nodes", {"id": NODE_ID, "host": "127.0.0.1", "sshPort": SSH_PORT, "user": os.environ.get("USER", "neo"), "address": "127.0.0.1", "dir": NODE,
+    # bindAddress "": the services listen on all interfaces, as on a VPS with a public address (RCON must stay off)
+    n = api("POST", "/cloud/nodes", {"id": NODE_ID, "host": "127.0.0.1", "sshPort": SSH_PORT, "user": os.environ.get("USER", "neo"), "address": "127.0.0.1", "bindAddress": "", "dir": NODE,
                                      "tmuxPrefix": f"cd{NODE_ID}", "portRange": [31500, 31549], "rconPortRange": [31550, 31599], "ramBudgetMb": 2048,
                                      "remote": {"agentPort": AGENT, "sdkPort": SDK, "dbPort": DB}})
     check("node added, public key and authorized_keys line", n.get("publicKey", "").startswith("ssh-ed25519 ") and "authorized_keys" in n.get("authorize", ""))
@@ -163,14 +186,24 @@ try:
     open(f"{HEAD}/templates/games/base/readme.txt", "w").write("from the template\n")
     api("POST", "/cloud/tasks", {"name": "Game", "groups": ["games"], "type": "paper", "version": "26.3", "memory": "512M", "minServices": 0, "maxServices": 1,
                                  "node": NODE_ID, "templates": ["games/base"], "eula": True, "deployments": [{"template": "games/saved", "includes": ["readme.txt"]}],
+                                 "properties": {"white-list": "true"},  # it listens on all interfaces of this machine for the test – nobody may join
                                  "restart": {"mode": "always", "delaySeconds": 1}})
     r = job(api("POST", "/cloud/tasks/Game/launch"))
     sid = (r.get("result") or {}).get("id")
     check("service prepared and started on the node", r["state"] == "done" and sid, r.get("error") or r["log"][-3:])
     s = services().get(sid, {})
     check("service runs in the node folder", s.get("state") == "running" and s.get("dir", "").startswith(NODE) and s.get("node") == NODE_ID, s)
+    props = dict(l.split("=", 1) for l in open(f"{s['dir']}/server.properties").read().splitlines() if "=" in l and not l.startswith("#"))
+    check("public bind: RCON off, server on all interfaces", props.get("enable-rcon") == "false" and props.get("server-ip") == "", (props.get("enable-rcon"), props.get("server-ip")))
+    check("public bind: no RCON listener", "RCON running" not in open(f"{s['dir']}/logs/latest.log").read())
     out = api("POST", f"/servers/{sid}/command", {"command": "list"}).get("output") or ""
-    check("RCON through the agent", "players online" in out, out)
+    check("command output through the agent (console + log)", "players online" in out, out)
+    env = open(f"{s['dir']}/.craftdeck/env").read()
+    addr = [l.split("=", 1)[1].strip("'") for l in env.splitlines() if l.startswith("LUCKPERMS_DATA_ADDRESS=")]
+    check("LuckPerms: the tunnel address wins over the credentials file", addr and addr[-1] == f"127.0.0.1:{DB}", addr)
+    with socket.create_connection(("127.0.0.1", DB), timeout=10) as c:
+        banner = c.recv(16)
+    check("LuckPerms database reached through the node's tunnel", banner == b"FAKEDB\n", banner)
     check("file of the template, read through the agent", api("GET", f"/servers/{sid}/file?path=readme.txt")["content"] == "from the template\n")
     api("PUT", f"/servers/{sid}/file", {"path": "readme.txt", "content": "changed on the node\n"})
     st, body = api("GET", f"/servers/{sid}/download?path=readme.txt", raw=True)

@@ -127,6 +127,8 @@ export async function rcon (s: ServerEntry, command: string, timeoutMs?: number)
   const rn = remoteNodeOf(s)
   if (rn) return (await remoteCommand(rn, s, command, 'rcon', (timeoutMs ?? 10_000) + 5000)) ?? ''
   const info = rconInfo(s)
+  // a node agent whose services bind to a public address runs them without RCON: console + output from the log
+  if (!info.enabled && IS_AGENT) return consoleOutput(s, command, timeoutMs)
   if (!info.enabled) throw createError({ statusCode: 409, statusMessage: `RCON is not enabled on ${s.id}` })
   const key = `${info.host}:${info.port}:${info.password}`
   let c = conns.get(s.id)

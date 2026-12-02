@@ -70,6 +70,16 @@ All notable changes to this project are documented here. The format follows [Kee
   again – Paper switches it off for good when the service once started without the forwarding secret (e.g. before the
   proxy existed).
 
+### Fixed
+- Remote nodes: LuckPerms on a node got the database address of the panel machine when the credentials file sets
+  `LUCKPERMS_DATA_ADDRESS` (as the one of `setup-luckperms-db.sh` does) – players were kicked with "A database error
+  occurred whilst loading permissions data". On a node the tunnel address now always wins.
+
+### Security
+- Remote nodes: RCON listened on all interfaces of a node whose services bind to a public address (Minecraft binds RCON
+  to `server-ip`). It is now off there – also switched off in existing folders at the next start – and the agent
+  answers commands through the console and the log. RCON stays on for loopback and private bind addresses.
+
 ## [0.8.4] – 2026-12-01
 
 ### Security

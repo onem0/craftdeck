@@ -128,7 +128,10 @@ export function writeServiceEnv (s: ServerEntry): void {
       // the password (LUCKPERMS_DATA_PASSWORD) only lives in the credentials file
       `[ -f ${q(credentialsPath(c))} ] && . ${q(credentialsPath(c))}`,
       // the credentials file may set the server name too – the service's context always wins
-      `LUCKPERMS_SERVER=${q(permissionContext(s))}`
+      `LUCKPERMS_SERVER=${q(permissionContext(s))}`,
+      // on a remote node the database is reached through the panel's SSH tunnel: an address in the credentials file
+      // (written for the panel machine) must not win there
+      ...(IS_AGENT ? [`LUCKPERMS_DATA_ADDRESS=${q(c.storage.address)}`] : [])
     )
   }
   const dir = join(s.dir, '.craftdeck')
