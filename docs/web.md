@@ -26,15 +26,18 @@ services of its task.
 
 | Access | |
 |---|---|
-| **Panel password** (default) | a login with the panel password – or an open panel session of the same browser on the same host (`http://<ip>:8420` and `http://<ip>:8421`). Without a panel password the page is open to everybody who may reach the web port (like the panel itself). |
+| **Panel password** (default) | only for panel users: **Open** in the *Web* tab (or `craftdeck web link`) logs the browser in with a one-time link (a minute, once). The web port itself never asks for the panel password – a page on the same origin could read the form. A page opened directly shows a link to the panel instead. Without a panel password: the addresses of the panel's allowlist, without a login (like the panel itself) – also when `web.allowlist` lets more addresses in for public pages. |
 | **Own password** | its own password, for people without panel access (e.g. a map for the players). Only a bcrypt hash is stored; a new password ends all logins to that page. The panel password does not open it. |
 | **Everybody** | no login – only for pages that show nothing private. |
 | **Nobody** | the page is not reachable through craftdeck. |
 
 Logins last as long as panel sessions (`sessionHours`, default a week) and are kept in HttpOnly cookies of the web
-port: one for the panel password (path `/`), one per page with its own password (path of that page). 5 wrong
-passwords per minute and address are refused for a minute; logins (also failed ones) and changes are in the audit
-log. `/_craftdeck/logout` logs out.
+port: one for panel users (path `/`), one per page with its own password (path of that page). They are signed grants
+for the web pages only – never a panel session – and a new panel password or page password ends them. The panel's
+own session cookie is not accepted on the web port. 5 wrong page passwords per minute and address are refused for a
+minute; logins (also failed ones), one-time links and changes are in the audit log. `/_craftdeck/logout` logs out.
+The login pages of the web port cannot be framed (`X-Frame-Options: DENY`, `frame-ancestors 'none'`) and keep no
+window handle to other pages (`Cross-Origin-Opener-Policy: same-origin`).
 
 ## Settings
 
@@ -84,8 +87,12 @@ a prefix. Maps like BlueMap and Dynmap work below a sub path; for other pages lo
   cross-origin; the session cookie is HttpOnly. This is why pages are never served below the panel's own address.
 - What a page *can* do on the same host: set or flood cookies of that host (browsers share cookies between ports).
   At worst that logs you out of the panel; it cannot log anybody in or act as you.
-- All pages share the web port's origin. A page can therefore reach the other pages with the logins of the visitor –
-  give pages you do not trust "Nobody", and do not expose pages of untrusted plugins.
+- **All pages share the web port's origin.** Browsers isolate origins, not paths: a script of one page can read and
+  use the other pages with the logins of the visitor (e.g. a map with a hole for scripts could read a statistics page
+  an admin is logged in to). Give pages you do not trust "Nobody", and do not expose pages of untrusted plugins next
+  to pages with private data. Real isolation would need an origin (host name or port) per page.
+- The panel password is never typed on the web port (one-time links from the panel instead) – a form on the web
+  port that asks for it is not from craftdeck. A page's own password is typed there; it only protects that page.
 - Behind a tunnel every visitor arrives from `127.0.0.1`: the allowlist and the login throttle see one address. The
   logins (bcrypt, cost 12 for own passwords) are what protects pages then.
 - A service on a node cannot use the agent's connections: they need the agent token and only lead to ports of the
@@ -100,7 +107,9 @@ craftdeck web set survival 8100 public          # everybody
 craftdeck web set earth-2 8100 password --for task --password 'map-for-players'   # all services of its task
 craftdeck web set survival 8804 off
 craftdeck web set survival 8100 default         # back to the panel password
+craftdeck web link survival 8804                # one-time link (a minute) that logs a browser in for panel users
 ```
 
-`GET /api/v1/servers/:id/web`, `PUT /api/v1/servers/:id/web/:port`, `GET /api/v1/webs`; the settings are `web` in
+`GET /api/v1/servers/:id/web`, `PUT /api/v1/servers/:id/web/:port`, `GET /api/v1/webs`, `POST /api/v1/web/ticket`
+(one-time link); the settings are `web` in
 `GET/PUT /api/v1/settings` ([api.md](api.md)).

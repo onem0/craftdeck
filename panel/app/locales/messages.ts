@@ -305,7 +305,7 @@ const en = {
     hintNoPublic: 'Reached through a tunnel or reverse proxy? Set its address under Settings → Web pages.',
     address: 'Listens on', http: 'HTTP', noHttp: 'no HTTP answer', open: 'Open', preview: 'Preview', hidePreview: 'Hide preview', access: 'Who may open it',
     auth: { panel: 'Panel password', password: 'Own password', public: 'Everybody', off: 'Nobody (off)' },
-    authHint: { panel: 'Login with the panel password (or an open panel session in this browser).', password: 'Its own password – for people without panel access.', public: 'No login. Only for pages that show nothing private.', off: 'The page is not reachable through craftdeck.' },
+    authHint: { panel: 'Only for panel users: Open logs the browser in (a one-time link) – the web port itself never asks for the panel password.', password: 'Its own password – for people without panel access.', public: 'No login. Only for pages that show nothing private.', off: 'The page is not reachable through craftdeck.' },
     scope: 'Applies to', scopeServer: 'this server', scopeTask: 'all services of {task}', newPassword: 'New password (at least 6 characters)', passwordSet: 'password set – leave empty to keep it',
     reset: 'Reset to default', none: 'This server listens on no other port right now.', notRunning: 'The server is not running – its ports are shown while it runs.', unknown: 'The ports of this server are unknown: its node is not connected, or its agent needs an update.',
     saved: 'Saved settings of ports that are not open right now', disabledAll: 'The web port is switched off (Settings → Web pages).', fromTask: 'from task'

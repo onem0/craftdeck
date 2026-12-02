@@ -78,8 +78,8 @@ reload.
   plugin schemas), automation (date/time or cron → commands, broadcasts, restarts, module actions), audit log.
   Works on phones, dark mode.
 - **Web pages of the servers** – maps, statistics and other plugin web servers through one port of craftdeck
-  (`http://<host>:8421/<server>/<port>/`, also for services on remote nodes, WebSockets included) with the panel
-  password, an own password or no login per page – on another origin than the panel, so a page can never act as you
+  (`http://<host>:8421/<server>/<port>/`, also for services on remote nodes, WebSockets included) for panel users,
+  with an own password or without login per page – on another origin than the panel, so a page can never act as you
   there ([docs/web.md](docs/web.md)).
 - **MCP server** – AI assistants (Claude, IDEs, your own bots) connect to `/mcp` with a token. Every tool is its own
   permission – e.g. *add to whitelist* without *remove from whitelist* – limited to servers, tasks, modules or

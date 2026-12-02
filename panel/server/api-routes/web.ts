@@ -66,6 +66,15 @@ export function registerWebRoutes (): void {
     return portsView(s)
   })
 
+  route('POST', '/web/ticket', 'A one-time link (60 s) that logs the browser in for web pages with "panel password" access and opens one (body: to = /<server or task>/<port>/…; answer: url, relative to the web port)', async (event) => {
+    const b = await body<{ to?: string }>(event)
+    const url = createWebTicket(str(b.to, 'to', 2048))
+    // the address of the panel for the "log in through the panel" link of the web port
+    if (event.context.craftdeck?.source === 'ui') rememberPanelOrigin(getHeader(event, 'origin'))
+    audit(actorOf(event), 'web.ticket', null, { to: String(b.to).split('?')[0] })
+    return { url }
+  })
+
   route('GET', '/webs', 'Web pages of all servers (ports, HTTP, who may open them) and the web port settings', async () => {
     const list = []
     for (const s of getConfig().servers) {

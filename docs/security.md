@@ -49,11 +49,17 @@ craftdeck controls game servers – whoever can use it can run console commands.
   cross-origin, the session cookie is HttpOnly). See [web.md](web.md).
 - Only TCP ports the server's own java process listens on, never its game or RCON port, nothing else on the machine;
   services on remote nodes through the agent (agent token, only ports of its services).
-- Who may open a page is set per port: the panel password (default), an own password (bcrypt), everybody, or nobody.
-  Logins are HttpOnly, `SameSite=Lax` cookies of the web port; 5 wrong passwords per minute and address are refused.
+- Who may open a page is set per port: panel users (default; without a panel password only the addresses of the
+  panel's allowlist, whatever `web.allowlist` says), an own password (bcrypt), everybody, or nobody.
+- The panel password is never asked for on the web port: panel users get a one-time link from the panel (60 s, once).
+  Logins are signed grants for the web pages only (never a panel session; a new password ends them) in HttpOnly,
+  `SameSite=Lax` cookies; the panel's session cookie is not accepted there. Login pages cannot be framed and keep no
+  opener (`X-Frame-Options: DENY`, `frame-ancestors 'none'`, COOP `same-origin`); 5 wrong page passwords per minute
+  and address are refused.
 - Cookies of the panel and of the web port never reach a page; a page cannot set them, and `Clear-Site-Data` /
   `Service-Worker-Allowed` of pages are dropped. Host check and IP allowlist (`web.allowlist`, default the panel's) as
-  on the panel. All pages share the web port's origin – give pages of untrusted plugins "Nobody".
+  on the panel. All pages share the web port's origin and are not isolated from each other – give pages of untrusted
+  plugins "Nobody".
 
 ## What the panel may touch
 

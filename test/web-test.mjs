@@ -73,12 +73,12 @@ function check (name, ok, info = '') {
   if (ok) { passed++; console.log(`  ✔ ${name}`) } else { failed++; console.log(`  ✘ ${name}${info ? ` – ${info}` : ''}`) }
 }
 
-function http (port, method, path, { headers = {}, body } = {}) {
+function http (port, method, path, { headers = {}, body, from } = {}) {
   return new Promise((resolve, reject) => {
     const h = { host: `127.0.0.1:${port}`, ...headers }
     for (const k of Object.keys(h)) if (h[k] === undefined) delete h[k]
     if (body !== undefined) h['content-length'] = Buffer.byteLength(body)
-    const r = request({ host: '127.0.0.1', port, method, path, headers: h }, (res) => {
+    const r = request({ host: '127.0.0.1', port, method, path, headers: h, ...(from ? { localAddress: from } : {}) }, (res) => {
       const chunks = []
       res.on('data', c => chunks.push(c))
       res.on('end', () => {
@@ -97,9 +97,9 @@ const TOKEN = () => readFileSync(join(home, 'api-token'), 'utf8').trim()
 const api = (method, path, body) => http(PANEL_PORT, method, `/api/v1${path}`, { headers: { authorization: `Bearer ${TOKEN()}`, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
 
 /** Raw WebSocket handshake through the web port; resolves with the status line and an echo of a few bytes. */
-function wsRoundtrip (path, cookie) {
+function wsRoundtrip (path, cookie, from) {
   return new Promise((resolve) => {
-    const s = connect(WEB_PORT, '127.0.0.1')
+    const s = connect({ port: WEB_PORT, host: '127.0.0.1', ...(from ? { localAddress: from } : {}) })
     let buf = Buffer.alloc(0)
     let upgraded = false
     const done = (v) => { s.destroy(); resolve(v) }
@@ -151,18 +151,24 @@ async function main () {
   check('page without login → login page', r.status === 303 && r.headers.location === `/_craftdeck/login?to=${encodeURIComponent(`/testweb/${ECHO}/?a=1`)}`, `${r.status} ${r.headers.location}`)
   r = await web('GET', `/testweb/${ECHO}/data.json`)
   check('request without login (no page) → 401', r.status === 401)
-  r = await web('GET', r.headers.location || `/_craftdeck/login?to=${encodeURIComponent(`/testweb/${ECHO}/`)}`)
   r = await web('GET', `/_craftdeck/login?to=${encodeURIComponent(`/testweb/${ECHO}/`)}`)
-  check('login page asks for the panel password', r.status === 200 && r.text.includes('panel password') && r.headers['content-security-policy']?.includes("default-src 'none'"))
+  check('login page does not ask for the panel password, it links to the panel', r.status === 401 && !r.text.includes('type="password"') && r.text.includes(`href="http://127.0.0.1:${PANEL_PORT}/servers/testweb?tab=web"`), r.text.slice(-300))
+  check('login pages cannot be framed or kept as a window by other pages', r.headers['x-frame-options'] === 'DENY' && r.headers['content-security-policy']?.includes("frame-ancestors 'none'") && r.headers['cross-origin-opener-policy'] === 'same-origin')
   const login = (to, pw, headers = {}) => web('POST', `/_craftdeck/login?to=${encodeURIComponent(to)}`, { headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers }, body: `password=${encodeURIComponent(pw)}` })
-  r = await login(`/testweb/${ECHO}/`, 'wrong')
-  check('wrong password refused', r.status === 401 && !r.headers['set-cookie'])
-  r = await login(`/testweb/${ECHO}/`, PASSWORD, { origin: 'https://evil.example' })
-  check('login form of another site refused', r.status === 403 && !r.headers['set-cookie'])
   r = await login(`/testweb/${ECHO}/`, PASSWORD)
+  check('the panel password is not taken on the web port', r.status === 401 && !r.headers['set-cookie'])
+  r = await api('POST', '/web/ticket', { to: '//evil.example/x' })
+  check('one-time link only for pages of the web port', r.status === 400)
+  r = await api('POST', '/web/ticket', { to: `/testweb/${ECHO}/` })
+  const ticketUrl = r.json?.url
+  check('one-time link from the panel', r.status === 200 && /^\/_craftdeck\/ticket\?t=[\w-]{32}$/.test(ticketUrl || ''), r.text)
+  r = await web('GET', ticketUrl)
   const webCookie = (r.headers['set-cookie'] || []).find(c => c.startsWith('cdweb_panel='))
-  check('right password → cookie (HttpOnly, SameSite=Lax) and back to the page', r.status === 303 && r.headers.location === `/testweb/${ECHO}/` && /HttpOnly/.test(webCookie || '') && /SameSite=Lax/.test(webCookie || ''), JSON.stringify(r.headers))
-  const cdweb = webCookie.split(';')[0]
+  check('the link logs in (HttpOnly, SameSite=Lax) and opens the page', r.status === 303 && r.headers.location === `/testweb/${ECHO}/` && /HttpOnly/.test(webCookie || '') && /SameSite=Lax/.test(webCookie || '') && r.headers['referrer-policy'] === 'no-referrer', JSON.stringify(r.headers))
+  const cdweb = (webCookie || '').split(';')[0]
+  check('the web login is no panel session', !!cdweb && (await http(PANEL_PORT, 'GET', '/api/v1/auth/status', { headers: { cookie: cdweb.replace('cdweb_panel=', 'craftdeck_session=') } })).json?.loggedIn === false)
+  r = await web('GET', ticketUrl)
+  check('the link works only once', r.status === 403 && !r.headers['set-cookie'])
   r = await login('//evil.example/x', PASSWORD)
   check('no redirect to another site', r.status === 404 || r.headers.location === '/')
   r = await web('GET', `/_craftdeck/login?to=${encodeURIComponent(`/testweb/${ECHO}/\r\nSet-Cookie: x=1`)}`)
@@ -209,7 +215,7 @@ async function main () {
   r = await http(PANEL_PORT, 'POST', '/api/v1/auth/login', { headers: { 'content-type': 'application/json', cookie: csrf, 'x-craftdeck-csrf': csrf.split('=')[1] }, body: JSON.stringify({ password: PASSWORD }) })
   const panelCookie = (r.headers['set-cookie'] || []).find(c => c.startsWith('craftdeck_session='))?.split(';')[0]
   r = await web('GET', `/testweb/${ECHO}/`, { headers: { cookie: panelCookie } })
-  check('an open panel session of the same host is enough (same host, other port)', r.status === 200 && r.json && !r.json.headers.cookie, `${r.status}`)
+  check('the panel\'s session cookie is not accepted on the web port', r.status === 401, `${r.status}`)
   r = await http(PANEL_PORT, 'GET', '/api/v1/servers', { headers: { cookie: `${panelCookie}; craftdeck_csrf=abcdefghijklmnopqrstuvwxyz`, 'x-craftdeck-csrf': 'abcdefghijklmnopqrstuvwxyz', origin: `http://127.0.0.1:${WEB_PORT}` } })
   check('the panel API refuses requests from the web port\'s origin (even with session and CSRF token)', r.status === 403, `${r.status}`)
 
@@ -227,7 +233,11 @@ async function main () {
   r = await web('GET', `/testweb/${ECHO}/`, { headers: { cookie: `${cdweb}; ${panelCookie}` } })
   check('panel logins do not open a page with its own password', r.status === 401)
   r = await web('GET', `/_craftdeck/login?to=${encodeURIComponent(`/testweb/${ECHO}/`)}`)
-  check('login page asks for the page password', r.status === 200 && r.text.includes('Password required'))
+  check('login page asks for the page password', r.status === 200 && r.text.includes('Password required') && r.headers['x-frame-options'] === 'DENY')
+  r = await login(`/testweb/${ECHO}/`, 'wrong')
+  check('wrong page password refused', r.status === 401 && !r.headers['set-cookie'])
+  r = await login(`/testweb/${ECHO}/`, 'page-pass-1', { origin: 'https://evil.example' })
+  check('login form of another site refused', r.status === 403 && !r.headers['set-cookie'])
   r = await login(`/testweb/${ECHO}/`, PASSWORD)
   check('the panel password does not open it', r.status === 401)
   r = await login(`/testweb/${ECHO}/`, 'page-pass-1')
@@ -274,6 +284,29 @@ async function main () {
   check('web port off: closed at once', await waitFor(async () => { try { await web('GET', '/'); return false } catch { return true } }, 5000))
   r = await api('PUT', '/settings', { web: { enabled: true } })
   check('web port on again', await waitFor(async () => (await web('GET', '/')).status === 404, 5000))
+
+  console.log('new panel password')
+  await api('POST', '/settings/password', { password: 'panel-pass-456' })
+  r = await web('GET', `/testweb/${ECHO}/`, { headers: { cookie: cdweb } })
+  check('a new panel password ends the web logins', r.status === 401)
+
+  console.log('panel without a password')
+  // the web allowlist is wider than the panel's (e.g. for a public map): "panel password" pages stay with the panel's addresses
+  await api('POST', '/settings/password', { enabled: false })
+  await api('PUT', '/settings', { allowlist: ['127.0.0.1/32', '::1/128'], web: { allowlist: ['127.0.0.0/8'] } })
+  r = await web('GET', `/testweb/${ECHO}/`)
+  check('an address of the panel opens it without login', r.status === 200 && r.json)
+  r = await web('GET', `/testweb/${ECHO}/`, { from: '127.0.0.2', headers: { accept: 'text/html' } })
+  check('an address only the web allowlist lets in is refused (no login page loop)', r.status === 403 && !r.json && !r.headers.location, `${r.status} ${r.headers.location || ''}`)
+  r = await web('GET', `/_craftdeck/login?to=${encodeURIComponent(`/testweb/${ECHO}/`)}`, { from: '127.0.0.2' })
+  check('its login page refuses it too', r.status === 403)
+  ws = await wsRoundtrip(`/testweb/${ECHO}/live`, '', '127.0.0.2')
+  check('and its WebSocket', ws.status.includes(' 403 ') && !ws.echo, ws.status)
+  await api('PUT', `/servers/testweb/web/${ECHO}`, { auth: 'public' })
+  r = await web('GET', `/testweb/${ECHO}/`, { from: '127.0.0.2' })
+  check('a public page is open to it', r.status === 200 && r.json)
+  await api('PUT', `/servers/testweb/web/${ECHO}`, { auth: 'default' })
+  await api('PUT', '/settings', { allowlist: ['127.0.0.0/8', '::1/128'], web: { allowlist: null } })
 
   console.log('server stopped')
   echo.p.kill('SIGTERM')

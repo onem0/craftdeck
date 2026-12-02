@@ -241,4 +241,5 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `POST` | `/api/v1/backups/oauth/cancel` | Cancel a sign-in |
 | `GET` | `/api/v1/servers/:id/web` | Web pages of a server: the TCP ports its process listens on (besides game/RCON), whether they answer HTTP, who may open them, and the web port settings |
 | `PUT` | `/api/v1/servers/:id/web/:port` | Who may open a web page of the server (body: auth panel\|password\|public\|off\|default, password (for auth password), for: server\|task – a setting for the task applies to all its services) |
+| `POST` | `/api/v1/web/ticket` | A one-time link (60 s) that logs the browser in for web pages with "panel password" access and opens one (body: to = /<server or task>/<port>/…; answer: url, relative to the web port) |
 | `GET` | `/api/v1/webs` | Web pages of all servers (ports, HTTP, who may open them) and the web port settings |

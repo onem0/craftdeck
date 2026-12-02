@@ -206,17 +206,54 @@ export function webPasswordCookie (key: string): string {
   return 'cdweb_' + createHash('sha256').update(key).digest('hex').slice(0, 12)
 }
 
-function passwordGrant (key: string, hash: string, exp: number): string {
-  const fp = createHash('sha256').update(hash).digest('base64url').slice(0, 16) // a new password ends old logins
-  return createHmac('sha256', webCookieKey()).update(`pw|${key}|${exp}|${fp}`).digest('base64url')
+/**
+ * A login to the web pages: "<expiry>.<hmac>" over what it opens and a fingerprint of the password it was given for
+ * (a new password ends old logins). It only opens web pages – never the panel.
+ */
+function grant (scope: string, hash: string, exp: number): string {
+  const fp = createHash('sha256').update(hash).digest('base64url').slice(0, 16)
+  return createHmac('sha256', webCookieKey()).update(`${scope}|${exp}|${fp}`).digest('base64url')
 }
 
-function passwordCookieValid (value: string | undefined, key: string, hash: string): boolean {
+function grantValid (value: string | undefined, scope: string, hash: string): boolean {
   const m = /^(\d{10,13})\.([\w-]{43})$/.exec(value || '')
   if (!m || Number(m[1]) < Date.now()) return false
-  const want = Buffer.from(passwordGrant(key, hash, Number(m[1])))
+  const want = Buffer.from(grant(scope, hash, Number(m[1])))
   const got = Buffer.from(m[2]!)
   return want.length === got.length && timingSafeEqual(want, got)
+}
+
+// one-time links of the panel (Web tab → Open): the web port never asks for the panel password itself – a page on
+// the same origin could read the form
+const tickets = new Map<string, { to: string; exp: number }>()
+
+/** A one-time link (60 s) that logs the browser in for "panel password" pages and opens the page `to`. */
+export function createWebTicket (to: string): string {
+  const target = safeTarget(to)
+  if (target === '/') throw createError({ statusCode: 400, statusMessage: 'to: /<server or task>/<port>/…' })
+  const now = Date.now()
+  for (const [k, v] of tickets) if (v.exp < now) tickets.delete(k)
+  if (tickets.size > 1000) tickets.clear()
+  const t = randomBytes(24).toString('base64url')
+  tickets.set(t, { to: target, exp: now + 60_000 })
+  return `/_craftdeck/ticket?t=${t}`
+}
+
+/** Remembers the panel's address (of a logged-in browser) for the "log in through the panel" link of the web port. */
+export function rememberPanelOrigin (origin: string | undefined): void {
+  if (!origin || !/^https?:\/\/[\w.\-]+(:\d{1,5})?$|^https?:\/\/\[[\da-fA-F:.]+\](:\d{1,5})?$/.test(origin)) return
+  const key = origin.startsWith('https:') ? 'web-panel-origin-https' : 'web-panel-origin-http'
+  if (getSetting(key) !== origin) setSetting(key, origin)
+}
+
+function panelLink (req: IncomingMessage, serverId: string): string | null {
+  let base = getSetting(secureOrigin(req) ? 'web-panel-origin-https' : 'web-panel-origin-http') || null
+  if (!base) {
+    const h = (req.headers.host || '').toLowerCase()
+    const name = h.startsWith('[') ? h.slice(0, h.indexOf(']') + 1) : h.split(':')[0]!
+    if (isIP(name.replace(/^\[|\]$/g, '')) || name === 'localhost') base = `http://${name}:${Number(process.env.CRAFTDECK_PORT) || getConfig().panel.port}`
+  }
+  return base ? `${base}/servers/${encodeURIComponent(serverId)}?tab=web` : null
 }
 
 function parseCookies (header: string | undefined): Record<string, string> {
@@ -230,18 +267,32 @@ function parseCookies (header: string | undefined): Record<string, string> {
   return out
 }
 
+/** The client may use the panel (its allowlist) – what "panel password" means while the panel has none. */
+function panelAddress (req: IncomingMessage): boolean {
+  const ip = clientIp(req)
+  return getConfig().panel.allowlist.some(c => ipInCidr(ip, c))
+}
+
+function noPanelPassword (v: WebSettingView): boolean {
+  return v.setting.auth === 'panel' && !getConfig().panel.auth.enabled
+}
+
+const PANEL_ONLY = '<h1>Not allowed</h1><p>This page is for the addresses that may use the panel.</p>'
+
 /** May this request open the page? */
 function webAuthorized (req: IncomingMessage, v: WebSettingView): boolean {
   const { setting } = v
   if (setting.auth === 'public') return true
   if (setting.auth === 'off') return false
   const ck = parseCookies(req.headers.cookie)
-  if (setting.auth === 'password') return !!setting.passwordHash && passwordCookieValid(ck[webPasswordCookie(v.key)], v.key, setting.passwordHash)
-  // the panel password: without one, the panel itself is open to the allowed addresses – and so is this
+  if (setting.auth === 'password') return !!setting.passwordHash && grantValid(ck[webPasswordCookie(v.key)], `pw|${v.key}`, setting.passwordHash)
+  // the panel password: without one, only the addresses that may use the panel itself (never everybody the – maybe
+  // wider – web allowlist lets in for public pages)
   const c = getConfig()
-  if (!c.panel.auth.enabled) return true
-  // a login on the web port, or the panel's own session (the browser sends it to another port of the same host)
-  return sessionValid(ck[WEB_PANEL_COOKIE]) || sessionValid(ck[SESSION_COOKIE])
+  if (!c.panel.auth.enabled) return panelAddress(req)
+  // a login through a one-time link of the panel (never the panel's own session cookie, also when the browser sends
+  // it to this port of the same host)
+  return grantValid(ck[WEB_PANEL_COOKIE], 'panel', c.panel.auth.passwordHash || '')
 }
 
 const loginAttempts = new Map<string, { n: number; t: number }>()
@@ -339,7 +390,10 @@ const PAGE_HEADERS = {
   'cache-control': 'no-store',
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
-  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'"
+  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  // the login pages share the origin of the proxied pages: none of them may frame them or keep a handle on a window
+  'x-frame-options': 'DENY',
+  'cross-origin-opener-policy': 'same-origin'
 }
 
 function esc (s: string): string {
@@ -355,7 +409,7 @@ main{width:min(360px,90vw);padding:28px;border:1px solid #1f2937;border-radius:1
 h1{font-size:18px;margin:0 0 6px}p{color:#9ca3af;margin:0 0 16px}code{color:#e5e7eb}
 input{box-sizing:border-box;width:100%;padding:9px 11px;border-radius:8px;border:1px solid #374151;background:#0b0f14;color:inherit;font:inherit}
 button{margin-top:12px;width:100%;padding:9px;border:0;border-radius:8px;background:#22c55e;color:#052e16;font:inherit;font-weight:600;cursor:pointer}
-.err{color:#f87171}</style></head><body><main>${body}</main></body></html>`)
+.err{color:#f87171}a.btn{display:block;margin-top:12px;padding:9px;border-radius:8px;background:#22c55e;color:#052e16;font-weight:600;text-align:center;text-decoration:none}</style></head><body><main>${body}</main></body></html>`)
 }
 
 function notFound (res: ServerResponse): void {
@@ -388,6 +442,7 @@ async function handle (req: IncomingMessage, res: ServerResponse): Promise<void>
   if (!rawUrl.startsWith('/')) return notFound(res)
   const path = rawUrl.split('?')[0]!
   if (path === '/_craftdeck/login') return loginPage(req, res, ip)
+  if (path === '/_craftdeck/ticket') return ticketPage(req, res, ip)
   if (path === '/_craftdeck/logout') return logoutPage(req, res)
   if (path === '/' || path === '/favicon.ico') return notFound(res)
 
@@ -400,6 +455,7 @@ async function handle (req: IncomingMessage, res: ServerResponse): Promise<void>
   }
   if (!r || r.v.setting.auth === 'off' || !getConfig().web.enabled) return notFound(res)
   if (!webAuthorized(req, r.v)) {
+    if (noPanelPassword(r.v)) return page(res, 403, 'Not allowed', PANEL_ONLY) // no login could help
     const nav = (req.method === 'GET' || req.method === 'HEAD') && String(req.headers.accept || '').includes('text/html')
     if (nav) { res.writeHead(303, { location: `/_craftdeck/login?to=${encodeURIComponent(rawUrl)}`, 'cache-control': 'no-store', 'content-length': 0 }).end(); return }
     res.writeHead(401, { 'content-type': 'text/plain', 'cache-control': 'no-store' }).end('Login required')
@@ -440,7 +496,7 @@ async function handleUpgrade (req: IncomingMessage, socket: Duplex, head: Buffer
   if (!webHostAllowed(req.headers.host) || !getConfig().web.enabled) return fail(421, 'Misdirected Request')
   const r = resolveWeb(req.url || '/')
   if (!r || r === 'slash' || r.v.setting.auth === 'off') return fail(404, 'Not Found')
-  if (!webAuthorized(req, r.v)) return fail(401, 'Unauthorized')
+  if (!webAuthorized(req, r.v)) return noPanelPassword(r.v) ? fail(403, 'Forbidden') : fail(401, 'Unauthorized')
   const p = webPortsOf(r.server).ports?.find(x => x.port === r.port)
   if (!p) return fail(502, 'Bad Gateway')
   let sock: Socket
@@ -499,9 +555,18 @@ async function loginPage (req: IncomingMessage, res: ServerResponse, ip: string)
   const r = resolveWeb(to)
   if (!r || r === 'slash' || r.v.setting.auth === 'off' || r.v.setting.auth === 'public') return notFound(res)
   const c = getConfig()
-  const panelMode = r.v.setting.auth === 'panel'
-  if (panelMode && !c.panel.auth.enabled) { res.writeHead(303, { location: to, 'content-length': 0 }).end(); return }
-  const what = panelMode ? 'craftdeck – panel password' : 'Password required'
+  if (r.v.setting.auth === 'panel') {
+    if (!c.panel.auth.enabled) {
+      if (!panelAddress(req)) return page(res, 403, 'Not allowed', PANEL_ONLY)
+      res.writeHead(303, { location: to, 'content-length': 0 }).end()
+      return
+    }
+    // never a form for the panel password here: other pages on this origin could read it
+    const link = panelLink(req, r.server.id)
+    return page(res, 401, 'Log in through the panel', `<h1>craftdeck</h1><p>This page needs a login to the craftdeck panel. Open it from the panel: <b>server → Web → Open</b>.</p>
+<p>The web pages never ask for the panel password – do not type it into a form on this address.</p>${link ? `<a class="btn" href="${esc(link)}" rel="noopener noreferrer">Open the panel</a>` : ''}`)
+  }
+  const what = 'Password required'
   if (req.method !== 'POST') return loginForm(res, 200, to, what)
 
   // a login form of another site must not log the browser in
@@ -509,13 +574,13 @@ async function loginPage (req: IncomingMessage, res: ServerResponse, ip: string)
   if (origin && origin !== 'null') {
     try { if (new URL(origin).host !== req.headers.host) throw new Error('mismatch') } catch { return loginForm(res, 403, to, what, 'Request from another site refused') }
   }
-  const tkey = `${ip}|${panelMode ? 'panel' : r.v.key}`
+  const tkey = `${ip}|${r.v.key}`
   if (loginAttempts.size > 10_000) loginAttempts.clear()
   const a = loginAttempts.get(tkey)
   if (a && a.n >= 5 && Date.now() - a.t < 60_000) return loginForm(res, 429, to, what, 'Too many attempts – wait a minute')
   let password = ''
   try { password = (await readForm(req)).get('password') || '' } catch { return loginForm(res, 400, to, what, 'Invalid form') }
-  const hash = panelMode ? c.panel.auth.passwordHash : r.v.setting.passwordHash
+  const hash = r.v.setting.passwordHash
   const ok = !!hash && password.length <= 200 && await bcrypt.compare(password, hash)
   const who: Actor = { source: 'ui', actor: `web@${ip}`, ip }
   if (!ok) {
@@ -525,21 +590,26 @@ async function loginPage (req: IncomingMessage, res: ServerResponse, ip: string)
   }
   loginAttempts.delete(tkey)
   const secure = secureOrigin(req) ? '; Secure' : ''
-  let cookie: string
-  if (panelMode) {
-    const s = createSession(ip)
-    cookie = `${WEB_PANEL_COOKIE}=${s.id}; Path=/; HttpOnly; SameSite=Lax; Expires=${s.expires.toUTCString()}${secure}`
-  } else {
-    const exp = Date.now() + c.panel.auth.sessionHours * 3600_000
-    cookie = `${webPasswordCookie(r.v.key)}=${exp}.${passwordGrant(r.v.key, hash!, exp)}; Path=${r.prefix}/; HttpOnly; SameSite=Lax; Expires=${new Date(exp).toUTCString()}${secure}`
-  }
+  const exp = Date.now() + c.panel.auth.sessionHours * 3600_000
+  const cookie = `${webPasswordCookie(r.v.key)}=${exp}.${grant(`pw|${r.v.key}`, hash!, exp)}; Path=${r.prefix}/; HttpOnly; SameSite=Lax; Expires=${new Date(exp).toUTCString()}${secure}`
   audit(who, 'web.login', `${r.server.id}/${r.port}`, { mode: r.v.setting.auth })
   res.writeHead(303, { location: to, 'set-cookie': cookie, 'cache-control': 'no-store', 'content-length': 0 }).end()
 }
 
+/** A one-time link of the panel: the login for "panel password" pages, then the page. */
+function ticketPage (req: IncomingMessage, res: ServerResponse, ip: string): void {
+  const t = new URL(req.url || '/', 'http://web').searchParams.get('t') || ''
+  const v = tickets.get(t)
+  if (v) tickets.delete(t)
+  if (!v || v.exp < Date.now()) return page(res, 403, 'Link expired', '<h1>Link expired</h1><p>The link works once and for a minute. Open the page again from the panel (server → Web → Open).</p>')
+  const c = getConfig()
+  const exp = Date.now() + c.panel.auth.sessionHours * 3600_000
+  const cookie = `${WEB_PANEL_COOKIE}=${exp}.${grant('panel', c.panel.auth.passwordHash || '', exp)}; Path=/; HttpOnly; SameSite=Lax; Expires=${new Date(exp).toUTCString()}${secureOrigin(req) ? '; Secure' : ''}`
+  audit({ source: 'ui', actor: `web@${ip}`, ip }, 'web.login', v.to.split('?')[0]!, { mode: 'panel' })
+  res.writeHead(303, { location: v.to, 'set-cookie': cookie, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'content-length': 0 }).end()
+}
+
 function logoutPage (req: IncomingMessage, res: ServerResponse): void {
-  const ck = parseCookies(req.headers.cookie)
-  if (ck[WEB_PANEL_COOKIE]) deleteSession(ck[WEB_PANEL_COOKIE])
   const url = new URL(req.url || '/', 'http://web')
   const to = safeTarget(url.searchParams.get('to'))
   const r = resolveWeb(to)

@@ -83,6 +83,7 @@ craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1
   web [list] | show <server>               web pages of the servers (maps, statistics …): ports, HTTP, who may open them, addresses (docs/web.md)
   web set <server> <port> panel|password|public|off|default [--for task] [--password P]
                                            who may open a page (password: --password or stdin; --for task: all services of its task)
+  web link <server|task> <port> [path]     one-time link (60 s) that logs a browser in for "panel password" pages
   mcp status | on | off                    MCP server at /mcp for AI assistants (docs/mcp.md): on/off, endpoints, tokens
   mcp permissions                          what a token can be allowed: permission ids, risk, limits, tools
   mcp token list | show <token>            <token> = name or id

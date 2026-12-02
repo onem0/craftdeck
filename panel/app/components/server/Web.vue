@@ -16,13 +16,13 @@
             <UBadge :color="r.http ? 'success' : 'neutral'" variant="subtle" :label="r.http ? t('web.http') : t('web.noHttp')" />
             <UBadge v-if="r.from === 'task'" color="info" variant="subtle" :label="`${t('web.fromTask')} ${d.task}`" />
             <div class="ml-auto flex gap-2">
-              <UButton v-if="r.auth !== 'off'" size="sm" color="neutral" variant="soft" icon="i-lucide-external-link" :label="t('web.open')" :to="url(r.port)" target="_blank" external />
-              <UButton v-if="r.auth !== 'off'" size="sm" color="neutral" variant="ghost" icon="i-lucide-app-window" :label="preview === r.port ? t('web.hidePreview') : t('web.preview')" @click="preview = preview === r.port ? null : r.port" />
+              <UButton v-if="r.auth !== 'off'" size="sm" color="neutral" variant="soft" icon="i-lucide-external-link" :label="t('web.open')" @click="openPage(r.port)" />
+              <UButton v-if="r.auth !== 'off'" size="sm" color="neutral" variant="ghost" icon="i-lucide-app-window" :label="preview?.port === r.port ? t('web.hidePreview') : t('web.preview')" @click="togglePreview(r.port)" />
             </div>
           </div>
           <div class="text-xs break-all">
-            <a class="text-primary" :href="url(r.port)" target="_blank" rel="noopener noreferrer">{{ url(r.port) }}</a>
-            <span v-if="d.taskPath && d.taskPath !== d.path" class="text-muted"> · {{ t('web.scopeTask', { task: d.task }) }}: <a class="text-primary" :href="url(r.port, true)" target="_blank" rel="noopener noreferrer">{{ url(r.port, true) }}</a></span>
+            <code class="select-all">{{ url(r.port) }}</code>
+            <span v-if="d.taskPath && d.taskPath !== d.path" class="text-muted"> · {{ t('web.scopeTask', { task: d.task }) }}: <code class="select-all text-default">{{ url(r.port, true) }}</code></span>
           </div>
           <div class="grid gap-3 sm:grid-cols-3 items-start">
             <UFormField :label="t('web.access')" :help="t(`web.authHint.${edit[r.port]!.auth}`)">
@@ -39,7 +39,7 @@
             <UButton size="sm" icon="i-lucide-save" :label="t('common.save')" :loading="busy === r.port" @click="save(r.port)" />
             <UButton v-if="r.from !== 'default'" size="sm" color="neutral" variant="ghost" icon="i-lucide-rotate-ccw" :label="t('web.reset')" @click="reset(r.port, r.from)" />
           </div>
-          <iframe v-if="preview === r.port" :src="url(r.port)" class="h-[70vh] w-full rounded border border-default bg-white" referrerpolicy="no-referrer" />
+          <iframe v-if="preview?.port === r.port" :src="preview.src" class="h-[70vh] w-full rounded border border-default bg-white" referrerpolicy="no-referrer" />
         </div>
         <div v-if="d.saved.length" class="space-y-1">
           <div class="text-xs text-muted">{{ t('web.saved') }}</div>
@@ -59,12 +59,12 @@
 <script setup lang="ts">
 const props = defineProps<{ id: string }>()
 const { t } = useT()
-const { get, put } = useApi()
+const { get, put, post } = useApi()
 const toast = useToast()
 const d = ref<any>(null)
 const edit = reactive<Record<number, { auth: string; for: string; password: string }>>({})
 const busy = ref<number | null>(null)
-const preview = ref<number | null>(null)
+const preview = ref<{ port: number; src: string } | null>(null)
 const location = import.meta.client ? window.location : null
 const authItems = computed(() => (['panel', 'password', 'public', 'off'] as const).map(v => ({ label: t(`web.auth.${v}`), value: v })))
 
@@ -73,8 +73,27 @@ const base = computed(() => {
   if (d.value.publicUrl) return d.value.publicUrl
   return location ? `${location.protocol}//${location.hostname}:${d.value.port}` : ''
 })
+function pathOf (port: number, task = false): string {
+  return `${task && d.value.taskPath ? d.value.taskPath : d.value.path}${port}/`
+}
 function url (port: number, task = false): string {
-  return `${base.value}${task && d.value.taskPath ? d.value.taskPath : d.value.path}${port}/`
+  return base.value + pathOf(port, task)
+}
+// the web port never asks for the panel password: the panel hands it a one-time link
+async function ticket (port: number): Promise<string> {
+  const r = await post('/web/ticket', { to: pathOf(port) })
+  return base.value + r.url
+}
+async function openPage (port: number) {
+  const w = window.open('', '_blank') // now, while the click counts (popup blockers)
+  try {
+    const target = await ticket(port)
+    if (w) { w.opener = null; w.location.href = target } else window.open(target, '_blank', 'noopener')
+  } catch { w?.close() }
+}
+async function togglePreview (port: number) {
+  if (preview.value?.port === port) { preview.value = null; return }
+  try { preview.value = { port, src: await ticket(port) } } catch {}
 }
 const rows = computed(() => d.value?.ports || [])
 

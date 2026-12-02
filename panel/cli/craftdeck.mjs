@@ -190,6 +190,7 @@ const HELP = `craftdeck – manage the Minecraft network (panel CLI, talks to ${
   web [list] | show <server>               web pages of the servers (maps, statistics …): ports, HTTP, who may open them, addresses (docs/web.md)
   web set <server> <port> panel|password|public|off|default [--for task] [--password P]
                                            who may open a page (password: --password or stdin; --for task: all services of its task)
+  web link <server|task> <port> [path]     one-time link (60 s) that logs a browser in for "panel password" pages
   mcp status | on | off                    MCP server at /mcp for AI assistants (docs/mcp.md): on/off, endpoints, tokens
   mcp permissions                          what a token can be allowed: permission ids, risk, limits, tools
   mcp token list | show <token>            <token> = name or id
@@ -1003,8 +1004,15 @@ async function webCmd (c, r) {
       const v = await put(P`/servers/${id}/web/${port}`, b)
       return out(v, v => { const p = v.ports.find(x => String(x.port) === String(port)); console.log(`port ${port} of ${id}: ${p ? p.auth : auth}${p && !p.http ? ' (no HTTP answer right now)' : ''}`) })
     }
+    case 'link': {
+      const [target, port, path = ''] = r
+      need(target, 'server or task'); need(port, 'port')
+      const d = await get('/webs')
+      const v = await post('/web/ticket', { to: `/${target}/${port}/${String(path).replace(/^\/+/, '')}` })
+      return out(v, v => console.log(webBase(d) + v.url))
+    }
   }
-  die('web list | show <server> | set <server> <port> panel|password|public|off|default [--for task]')
+  die('web list | show <server> | set <server> <port> panel|password|public|off|default [--for task] | link <server> <port>')
 }
 
 async function mcpCmd (c, r) {

@@ -9,9 +9,9 @@ All notable changes to this project are documented here. The format follows [Kee
   every TCP port a server's own process listens on (BlueMap, Dynmap, Plan …) is reachable at
   `http://<host>:<web port>/<server>/<port>/` – the web port is the panel port + 1 by default (8421), on the panel's
   bind addresses. `/<task>/<port>/` leads to the first running service of a task (stable for dynamic services).
-  - Who may open a page, per port (or for all services of a task): the panel password (default; an open panel session
-    of the same host is enough), an own password, everybody, or nobody. Logins in HttpOnly cookies, throttled,
-    audited.
+  - Who may open a page, per port (or for all services of a task): panel users (default – *Open* in the panel logs
+    the browser in with a one-time link; the web port never asks for the panel password), an own password,
+    everybody, or nobody. Logins are signed grants in HttpOnly cookies, throttled, audited.
   - Services on remote nodes through the SSH tunnel (the agent connects only to ports of its services); WebSockets
     are passed through; redirects and cookies of the pages get the prefix.
   - A public address for tunnels/reverse proxies (`web.publicUrl`) and an own IP allowlist (`web.allowlist`).
