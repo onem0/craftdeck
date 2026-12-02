@@ -50,7 +50,7 @@
             <span class="text-sm">{{ t('backups.plan.compression') }}</span>
             <USelect v-model="form.compression" :items="[{ label: t('backups.plan.gzip'), value: 'gzip' }, { label: t('backups.plan.zstd'), value: 'zstd' }]" class="w-56" />
           </div>
-          <UAlert v-if="form.mode === 'archive' && form.sources.includes('craftdeck')" class="mt-2" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :description="t('backups.plan.archiveSecrets')" />
+          <UAlert v-if="form.mode === 'archive' && form.sources.includes('craftdeck')" class="mt-2" color="error" variant="subtle" icon="i-lucide-shield-alert" :description="t('backups.plan.archiveSecrets')" />
         </div>
 
         <div>

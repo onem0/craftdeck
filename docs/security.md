@@ -124,8 +124,8 @@ craftdeck controls game servers – whoever can use it can run console commands.
   form), the keys of the restic repositories in `secrets/backup/<target>.key` (mode 600) – never in `config.json`, API
   answers, the audit log or MCP. The recovery kit (credentials and key of one target) is only given out on request,
   each download is in the audit log.
-- Incremental backups are encrypted with the target's key (restic, AES-256); archives are not – a plan that archives
-  "craftdeck itself" (secrets, node keys) shows a warning.
+- Incremental backups are encrypted with the target's key (restic, AES-256); archives are not. "craftdeck itself"
+  (secrets, API token, node keys, backup keys) can therefore only be backed up incrementally.
 - restic and rclone are downloaded from GitHub / downloads.rclone.org and checked against a SHA-256 fixed in craftdeck;
   they run with an environment of their own (the key only as an environment variable, never on a command line).
 - SFTP targets: the host key is pinned on the first connection (`ssh-keyscan`) and checked on every one after.
@@ -135,8 +135,9 @@ craftdeck controls game servers – whoever can use it can run console commands.
   neither read the panel's backups (`craftdeck` holds the API token and node keys) nor add snapshots the panel would
   restore. With the target's credentials it can still delete files there and read unencrypted archives: give
   less-trusted nodes their own target. Local folders and cloud drives are written only by the panel.
-- Archives are signed (HMAC-SHA256, key derived from the writer's repository key) and checked before a restore;
-  changed or foreign archives are refused. A recovery kit is checked on import: only the rclone options craftdeck
+- Archives are signed (HMAC-SHA256 over path and content, key derived from the writer's repository key) and checked
+  before a restore; changed, foreign or moved archives are refused. Backups a node wrote are only restored into that
+  node's servers; the panel's backups reach node servers through the panel, so no panel key goes to a node. A recovery kit is checked on import: only the rclone options craftdeck
   itself uses for that kind of target are taken over (no command options like `ssh` or `bearer_token_command`).
 - Restores replace only what the backup holds, after a safety backup of the current state (or the replaced files go to
   `archive/restore-replaced/`). Paths of restores are relative and checked to stay inside the server folder.

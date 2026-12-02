@@ -28,6 +28,7 @@ SHA-256 fixed in craftdeck (on nodes, unpacking restic needs `bzip2`):
 | Space | Small (a world that changed a little costs a little) | The full size every time |
 | Encrypted | Yes (AES-256, the target's key) | No |
 | Readable without craftdeck | With restic and the key (recovery kit) | With any archive tool |
+| `craftdeck itself` | Yes | No – it holds every secret of the network, so it is only backed up encrypted |
 | Browse single files in the panel | Yes | No (whole archive, or typed paths) |
 
 Classic "full + incremental chains" are deliberately not offered: there the old full backup can never be deleted
@@ -41,9 +42,10 @@ Layout at a target (below its path):
 - `archives/<source>/<plan>/<YYYYMMDDTHHMMSSZ>.tar.gz` and next to it `….tar.gz.sig` – the archives (`server_main`,
   `template_lobby~default`, `craftdeck`, `luckperms`).
 
-**Every archive is signed** (HMAC-SHA256 with a key derived from the repository key of whoever wrote it). A restore
-checks the signature before anything is replaced; an archive that was changed, or put there by someone else, is
-refused. Such an archive can still be downloaded and unpacked by hand.
+**Every archive is signed** (HMAC-SHA256 over its path and content, with a key derived from the repository key of
+whoever wrote it). A restore checks the signature before anything is replaced. An archive that was changed, put there
+by someone else, or copied to another place (e.g. passed off as a newer one) is refused. Such an archive can still be
+downloaded and unpacked by hand.
 
 ## Targets
 
@@ -187,9 +189,12 @@ RESTIC_PASSWORD='<key>' restic -r rclone:t_nas:bucket/craftdeck/restic restore <
   - A node never gets the key of the panel's repository, so it cannot read the panel's backups (e.g. `craftdeck` with
     its secrets). It cannot plant backups the panel would restore either: snapshots of the panel's repository and
     signatures of the panel's archives need the panel's key.
+  - What a node wrote (its repository, archives it signed) can only be restored into that node's servers – never into
+    the panel's servers, templates, LuckPerms or craftdeck. Backups the panel wrote are restored into node servers
+    through the panel (unpacked here, rsync to the node), so no key of the panel ever goes to a node.
   - The node does hold the target's credentials for that run. A compromised node can therefore delete files at the
-    target and read unencrypted archives (e.g. a `craftdeck` archive). Give nodes their own target (own bucket or
-    credentials) if they are less trusted than the panel, and use incremental mode for `craftdeck`.
+    target and read unencrypted archives of other servers. Give nodes their own target (own bucket or credentials) if
+    they are less trusted than the panel.
   - The node must be able to reach the target (a home NAS is not reachable from a VPS – use S3 or SFTP there).
 - **Local folders and cloud drives:** only the panel writes to them. The service is first copied into a mirror on the
   panel (`backups/mirror/<node>/<service>`, rsync over the node's SSH connection, only what changed), and the panel

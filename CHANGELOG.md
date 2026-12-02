@@ -33,8 +33,9 @@ All notable changes to this project are documented here. The format follows [Kee
   - Services on **remote nodes**: to S3/SMB/SFTP/WebDAV the node writes directly into a repository of its own
     (`restic-node-<node>`, own key – it never gets the panel's key; the agent gets the credentials for one run only);
     for local folders and cloud drives the panel copies them into a mirror first.
-  - Archives are signed (`.sig` next to them) and checked before a restore; recovery kits only bring the rclone
-    options craftdeck uses.
+  - Archives are signed over path and content (`.sig` next to them) and checked before a restore; what a node wrote
+    is only restored into that node's servers; "craftdeck itself" is only backed up incrementally (encrypted);
+    recovery kits only bring the rclone options craftdeck uses.
   - Automation action *Backup plan*.
   - MCP permissions *Read backups* and *Back up now* (limited to plans) with the tools `list_backups`,
     `list_backup_runs` and `run_backup`.

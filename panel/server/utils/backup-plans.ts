@@ -46,6 +46,8 @@ export function validatePlan (b: any, cur?: BackupPlan): BackupPlan {
   if (mode !== 'incremental' && mode !== 'archive') bad('mode: incremental or archive')
   const compression = b.compression ?? cur?.compression ?? 'gzip'
   if (compression !== 'gzip' && compression !== 'zstd') bad('compression: gzip or zstd')
+  // craftdeck's own data holds every secret (API token, node keys, the keys of the backups): only encrypted
+  if (mode === 'archive' && sources.includes('craftdeck')) bad('"craftdeck itself" holds every secret of the network (API token, node keys, backup keys) – it is only backed up incrementally (encrypted); put it into a plan of its own')
   const consistency = b.consistency ?? cur?.consistency ?? 'save'
   if (consistency !== 'save' && consistency !== 'stop') bad('consistency: save or stop')
   let schedule: BackupPlan['schedule'] = b.schedule === undefined ? cur?.schedule ?? null : b.schedule

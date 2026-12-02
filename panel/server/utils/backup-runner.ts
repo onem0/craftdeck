@@ -201,6 +201,7 @@ async function backupSourceLocked (b: SourceBackup, job: Job): Promise<BackupRes
   const node = repoNode(t, b.src)
   if (node) await ensureNodeRepo(t, node, job)
   else if (!targetState(t.id).initialized) await initRepository(t, job)
+  const archivePath = (extra: Partial<BackupWork>) => `${sourceKey(b.src)}/${b.planDir}/${stamp()}${archiveExtension({ stdin: extra.stdin, compression: b.compression })}`
   const work = (base: string, extra: Partial<BackupWork> = {}): BackupWork => ({
     mode: b.mode,
     compression: b.compression,
@@ -212,7 +213,7 @@ async function backupSourceLocked (b: SourceBackup, job: Job): Promise<BackupRes
     time: b.time,
     ...(b.mode === 'incremental'
       ? { repository: targetRepoUrl(t, node), password: targetKey(t.id, node) }
-      : { archive: `${targetArchiveRoot(t)}/${sourceKey(b.src)}/${b.planDir}/${stamp()}${archiveExtension({ stdin: extra.stdin, compression: b.compression })}`, sigKey: archiveSigKey(t.id, node) }),
+      : (() => { const rel = archivePath(extra); return { archive: `${targetArchiveRoot(t)}/${rel}`, sigPath: rel, sigKey: archiveSigKey(t.id, node) } })()),
     ...extra
   })
   const kind = b.src.split(':')[0]
@@ -518,7 +519,7 @@ function restoreWork (t: BackupTarget, snap: SnapshotRow, paths: string[], stagi
     return { kind: 'restic', repository: targetRepoUrl(t, snap.repo), password: targetKey(t.id, snap.repo), snapshot: snap.id, base: snap.base, paths, included, staging, rcloneConfig }
   }
   // an archive must be signed by whoever writes this source there: the panel, or the node of the server itself
-  return { kind: 'archive', archive: `${targetArchiveRoot(t)}/${snap.id}`, paths, staging, rcloneConfig, sigKey: archiveSigKey(t.id, repoNode(t, snap.source)) }
+  return { kind: 'archive', archive: `${targetArchiveRoot(t)}/${snap.id}`, paths, staging, rcloneConfig, sigKey: archiveSigKey(t.id, repoNode(t, snap.source)), sigPath: snap.id }
 }
 
 /** Restores a backup into its source (or into another server with "into"). */
@@ -545,8 +546,17 @@ export async function startRestore (b: RestoreRequest, actor: Actor): Promise<Jo
   })
 }
 
+/** Who wrote a backup: null = the panel, else the node (its own repository, or an archive it signed). */
+function writerOf (t: BackupTarget, snap: SnapshotRow): string | null {
+  return snap.kind === 'restic' ? snap.repo || null : repoNode(t, snap.source)
+}
+
 async function restoreSource (src: string, t: BackupTarget, snap: SnapshotRow, paths: string[], b: RestoreRequest, job: Job, actor: Actor): Promise<string> {
   const kind = src.split(':')[0]
+  // what a node wrote goes back only into that node's servers – never into the panel's servers, templates, craftdeck
+  const writer = writerOf(t, snap)
+  const destNode = kind === 'server' ? remoteNodeOf(getServer(src.slice(7)))?.id ?? null : null
+  if (writer && writer !== destNode) throw new Error(`this backup was written by node ${writer} – it can only be restored into servers of that node`)
   if (kind === 'server') {
     const s = getServer(src.slice(7))
     if (s.dynamic) throw new Error(`${s.id} is a dynamic service – it is rebuilt from templates on every start`)
@@ -569,7 +579,8 @@ async function restoreSource (src: string, t: BackupTarget, snap: SnapshotRow, p
           const included = await restoreToStaging(restoreWork(t, snap, paths, staging, targetRcloneConfig(t)), job)
           swapRestored(s.dir, staging, paths, included, job, { keepOldIn: keepOld })
         } finally { rmSync(staging, { recursive: true, force: true }) }
-      } else if (targetDirect(t)) {
+      } else if (targetDirect(t) && writer === rn.id) {
+        // the node's own backup: its own key and signature key – never the panel's or another node's
         jobLog(job, `node ${rn.id} restores ${s.name} directly from ${t.name}`)
         const w = { ...restoreWork(t, snap, paths, '', null), staging: '' }
         await agentJob(rn, '/agent/backup/restore', { service: s.id, work: w, rclone: targetRcloneSection(t), keepOld: !safetyOk }, job)
@@ -626,7 +637,7 @@ async function restoreSource (src: string, t: BackupTarget, snap: SnapshotRow, p
         // an archive: fetched and its signature checked before anything goes into the database
         mkdirSync(join(CRAFTDECK_HOME, 'staging'), { recursive: true, mode: 0o700 })
         tmp = join(CRAFTDECK_HOME, 'staging', `luckperms-${Date.now()}.sql${/\.zst$/.test(snap.id) ? '.zst' : '.gz'}`)
-        await fetchVerifiedArchive(`${targetArchiveRoot(t)}/${snap.id}`, archiveSigKey(t.id), targetRcloneConfig(t), tmp)
+        await fetchVerifiedArchive(`${targetArchiveRoot(t)}/${snap.id}`, archiveSigKey(t.id), snap.id, targetRcloneConfig(t), tmp)
         jobLog(job, 'signature of the dump checked')
         read = [{ cmd: 'cat', args: [tmp] }, decompressStep(/\.zst$/.test(snap.id) ? 'zstd' : 'gzip')]
       }

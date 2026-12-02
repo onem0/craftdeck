@@ -172,6 +172,16 @@ try:
     check("restore of the node's archive (signature checked on the node)", r["state"] == "done" and open(f"{s['dir']}/notes.txt").read() == "original\n" and any("signature of the archive checked" in l["msg"] for l in r["log"]), r.get("error") or [l["msg"] for l in r["log"]][-4:])
     check("… the server runs again", wait(lambda: services()[sid]["state"] == "running", 120, 3))
 
+    # what the node wrote never goes into a server of the panel (restore "into" another server)
+    os.makedirs(f"{BASE}/panelsrv")
+    open(f"{BASE}/panelsrv/server.properties", "w").write("server-port=31690\n")
+    open(f"{BASE}/panelsrv/notes.txt", "w").write("panel side\n")
+    api("POST", "/servers/register", {"id": "panelsrv", "type": "paper", "dir": f"{BASE}/panelsrv", "port": 31690})
+    for snap in [arcs[0], next(x for x in api("GET", f"/backups/snapshots?source=server:{sid}&target=sftp") if x["kind"] == "restic")]:
+        r = job(api("POST", "/backups/restore", {"target": "sftp", "snapshot": snap["id"], "into": "server:panelsrv", "safety": False}))
+        check(f"a {snap['kind']} backup the node wrote cannot be restored into a server of the panel", r["state"] == "failed" and "written by node" in (r.get("error") or "") and open(f"{BASE}/panelsrv/notes.txt").read() == "panel side\n", r.get("error"))
+    api("DELETE", "/servers/panelsrv/registry")
+
     # ---- restores (server running: stopped, safety backup, restored, started)
     for tgt in ["sftp", "here"]:
         api("PUT", f"/servers/{sid}/file", {"path": "notes.txt", "content": f"changed before restore from {tgt}\n"})

@@ -169,10 +169,25 @@ async function main () {
   writeFileSync(arcFile, orig)
   rmSync(arcFile + '.sig')
   const uns = await job(await api('POST', '/backups/restore', { target: 'bt-s3', snapshot: arc.id, safety: false }), true)
-  ok(uns.state === 'failed' && /no signature/.test(uns.error), 'an archive without signature is refused')
+  ok(uns.state === 'failed' && /no \(valid\) signature/.test(uns.error), 'an archive without signature is refused', uns.error)
+  // a genuine archive copied to another place (e.g. passed off as a newer one) does not fit its signature there
+  const later = arc.id.replace(/\d{8}T\d{6}Z/, '20991231T235959Z')
+  const davFile = join(W, 'serve-webdav', 'cd', 'archives', (await api('GET', '/backups/snapshots?source=server:bktest&target=bt-dav')).find(s => s.kind === 'archive').id)
+  // through the S3 server (it caches its listing), like someone with the bucket's credentials would
+  const s3remote = `:s3,provider=Rclone,endpoint='http://127.0.0.1:18941',access_key_id=AKTEST,secret_access_key=${SECRET}:bucket1/cd/archives/`
+  execFileSync(RCLONE, ['copyto', davFile, s3remote + later], { env: { ...process.env, RCLONE_CONFIG: '/dev/null' } })
+  execFileSync(RCLONE, ['copyto', davFile + '.sig', s3remote + later + '.sig'], { env: { ...process.env, RCLONE_CONFIG: '/dev/null' } })
+  await api('GET', '/backups/snapshots?target=bt-s3&refresh=1')
+  const rep = await job(await api('POST', '/backups/restore', { target: 'bt-s3', snapshot: later, safety: false }), true)
+  ok(rep.state === 'failed' && /signed for another place/.test(rep.error), 'a genuine archive under another name is refused (the signature covers its path)', rep.error)
+  for (const f of [later, later + '.sig']) execFileSync(RCLONE, ['deletefile', s3remote + f], { env: { ...process.env, RCLONE_CONFIG: '/dev/null' } })
+  await api('GET', '/backups/snapshots?target=bt-s3&refresh=1')
   const davArc = (await api('GET', '/backups/snapshots?source=server:bktest&target=bt-dav')).find(s => s.kind === 'archive')
   await job(await api('POST', '/backups/restore', { target: 'bt-dav', snapshot: davArc.id, safety: false }))
   ok(readFileSync(join(SRV, 'plugins', 'Foo', 'config.yml'), 'utf8') === 'a: 2\n', 'the signed copy on WebDAV restores fine')
+
+  const cda = await api('POST', '/backups/plans', { id: 'bt-cda', name: 'craftdeck archive', sources: ['craftdeck'], targets: ['bt-local'], mode: 'archive', schedule: null }, { soft: true })
+  ok(cda.status === 400 && /only backed up incrementally/.test(cda.data?.statusMessage || ''), '"craftdeck itself" cannot go into an (unencrypted) archive')
 
   // ------------------------------------------------------------ download of an incremental backup
   const zr = await api('GET', `/backups/download?target=bt-local&snapshot=${snaps[0].id}&path=plugins`, undefined, { raw: true })

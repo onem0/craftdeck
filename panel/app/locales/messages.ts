@@ -249,7 +249,7 @@ const en = {
       name: 'Name', sources: 'What to back up', what: 'Which files (servers and templates)', targets: 'Where to (1–3 targets)',
       mode: 'How', incremental: 'Incremental', incrementalHint: 'The first backup copies everything, later ones only what changed – yet every backup can be restored on its own and deleted independently. Encrypted, deduplicated across all servers (restic).',
       archive: 'Complete archive', archiveHint: 'A full .tar.gz (or .tar.zst) every time – opens with any archive tool, without craftdeck. Needs more space. Not encrypted.',
-      archiveSecrets: 'Archives are not encrypted – "craftdeck itself" contains secrets (tokens, keys). Prefer incremental for it, or a target you trust.',
+      archiveSecrets: '"craftdeck itself" holds every secret of the network (API token, node keys, backup keys) and is only backed up incrementally (encrypted) – put it into a plan of its own.',
       compression: 'Compression', gzip: 'gzip (opens everywhere)', zstd: 'zstd (faster, smaller)',
       presets: { all: 'Everything', worlds: 'Worlds only', play: 'Worlds, plugins and configs', configs: 'Configs only', custom: 'Custom' },
       include: 'Include (one per line)', includeHint: 'Relative paths or globs (* ** ?); @worlds, @plugins, @configs. Empty = everything.',

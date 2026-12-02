@@ -21,6 +21,7 @@ export interface BackupWork {
   tags: string[]
   time?: string // restic --time (only tests)
   sigKey?: string // archive mode: HMAC key of the signature written next to the archive (<archive>.sig)
+  sigPath?: string // archive mode: its path below <target>/archives – part of the signature (no copying/renaming)
 }
 
 export interface BackupResult { snapshot: string; bytesAdded: number | null; bytesTotal: number | null; files: number | null; time: string; warnings: string[] }
@@ -38,6 +39,37 @@ function scratchFile (prefix: string): string {
 export const MANIFEST = '.craftdeck-backup.json'
 /** Next to every archive: its signature. */
 export const SIG = '.sig'
+/** Path of an archive below <target>/archives: <source>/<plan>/<time>.<ext> */
+export const ARCHIVE_PATH = /^[A-Za-z0-9_.~-]{1,100}\/[a-z0-9_-]{1,40}\/\d{8}T\d{6}Z\.(tar|sql)\.(gz|zst)$/
+
+/** HMAC of an archive: bound to its path (so a genuine archive cannot be passed off as another, e.g. a newer one). */
+function archiveMac (key: string, path: string) {
+  if (!/^[0-9a-f]{64}$/.test(key)) throw new Error('archive: no signature key')
+  if (!ARCHIVE_PATH.test(path)) throw new Error(`archive: unexpected path ${path}`)
+  return createHmac('sha256', Buffer.from(key, 'hex')).update(`craftdeck-archive\0${path}\0`)
+}
+
+async function readSignature (src: string, rcloneConfig: string | null): Promise<{ mac: string; path: string }> {
+  let text = ''
+  if (src.startsWith('/')) { try { text = readFileSync(src + SIG, 'utf8') } catch {} } else {
+    const r = await rclone(rcloneConfig, ['cat', src + SIG], { maxOut: 4096 })
+    if (r.code === 0) text = r.stdout
+  }
+  let sig: any = null
+  try { sig = JSON.parse(text) } catch {}
+  if (!sig || sig.version !== 2 || typeof sig.mac !== 'string' || typeof sig.path !== 'string') throw new Error(`${src.split('/').pop()} has no (valid) signature – it was not made by craftdeck here; download it and unpack it by hand if you trust it`)
+  return { mac: sig.mac, path: sig.path }
+}
+
+/** The archive is at <…>/archives/<path> (the archives root may be "remote:archives" without a slash). */
+export function archiveAt (src: string, path: string): boolean {
+  const tail = 'archives/' + path
+  return ARCHIVE_PATH.test(path) && src.endsWith(tail) && /[/:]$/.test(src.slice(0, src.length - tail.length))
+}
+
+function macMatches (expected: string, got: string): boolean {
+  return expected.length === got.length && timingSafeEqual(Buffer.from(expected), Buffer.from(got))
+}
 
 export function archiveExtension (w: { stdin?: unknown; compression: 'gzip' | 'zstd' }): string {
   return (w.stdin ? '.sql' : '.tar') + (w.compression === 'zstd' ? '.zst' : '.gz')
@@ -115,10 +147,10 @@ async function backupArchive (w: BackupWork, job: Job): Promise<BackupResult> {
     steps.push({ cmd: 'tar', args: ['-c', '-f', '-', '-C', w.base, '--no-recursion', '--null', '-T', listFile, '--no-null', '-C', manifestDir, MANIFEST], okCodes: [1] })
   }
   steps.push(compressStep(w.compression))
-  if (!w.sigKey || !/^[0-9a-f]{64}$/.test(w.sigKey)) throw new Error('archive: no signature key')
+  if (!w.sigPath || !archiveAt(dest, w.sigPath)) throw new Error('archive: signature path does not fit the destination')
   const t0 = Date.now()
-  // the archive passes through here on its way: its signature (HMAC-SHA256) is computed while it is written
-  const mac = createHmac('sha256', Buffer.from(w.sigKey, 'hex'))
+  // the archive passes through here on its way: its signature (HMAC-SHA256 over path and content) is computed while it is written
+  const mac = archiveMac(w.sigKey || '', w.sigPath)
   const pass = new PassThrough()
   pass.on('data', (c: Buffer) => mac.update(c))
   // either side failing stops the other (a dead upload must not leave tar waiting forever)
@@ -141,7 +173,7 @@ async function backupArchive (w: BackupWork, job: Job): Promise<BackupResult> {
     if (sinkErr) throw sinkErr
     if (pipeErr || !res) throw pipeErr
     if (res.codes[0] === 1) warnings.push('some files changed while they were packed')
-    const sig = JSON.stringify({ craftdeck: 'archive-signature', version: 1, alg: 'hmac-sha256', mac: mac.digest('hex') }) + '\n'
+    const sig = JSON.stringify({ craftdeck: 'archive-signature', version: 2, alg: 'hmac-sha256', path: w.sigPath, mac: mac.digest('hex') }) + '\n'
     if (local) {
       renameSync(dest + '.part', dest)
       writeFileSync(dest + SIG, sig, { mode: 0o600 })
@@ -182,6 +214,7 @@ export interface RestoreWork {
   staging: string // an empty folder (created here)
   rcloneConfig: string | null
   sigKey?: string // archives: the signature must have been made with this key
+  sigPath?: string // archives: … for this path below <target>/archives
 }
 
 function checkRel (p: string): string {
@@ -212,19 +245,12 @@ export async function restoreToStaging (w: RestoreWork, job: Job): Promise<strin
   const src = w.archive!
   const compression = /\.zst$/.test(src) ? 'zstd' : 'gzip'
   if (/\.sql\.(gz|zst)$/.test(src)) throw new Error('a database dump cannot be unpacked into a folder')
-  // the signature first: who made this archive?
-  if (!w.sigKey || !/^[0-9a-f]{64}$/.test(w.sigKey)) throw new Error('archive: no signature key')
-  let sigText: string
-  if (src.startsWith('/')) {
-    try { sigText = readFileSync(src + SIG, 'utf8') } catch { throw new Error(`${src.split('/').pop()} has no signature – it was not made by craftdeck here; download it and unpack it by hand if you trust it`) }
-  } else {
-    const r = await rclone(w.rcloneConfig, ['cat', src + SIG], { maxOut: 4096 })
-    if (r.code !== 0) throw new Error(`${src.split('/').pop()} has no signature – it was not made by craftdeck here; download it and unpack it by hand if you trust it`)
-    sigText = r.stdout
-  }
-  let expected = ''
-  try { expected = String(JSON.parse(sigText).mac || '') } catch {}
-  const mac = createHmac('sha256', Buffer.from(w.sigKey, 'hex'))
+  // the signature first: who made this archive, for which path?
+  const sigPath = w.sigPath || ''
+  if (!archiveAt(src, sigPath)) throw new Error('archive: signature path does not fit the archive')
+  const mac = archiveMac(w.sigKey || '', sigPath)
+  const { mac: expected, path: signedPath } = await readSignature(src, w.rcloneConfig)
+  if (signedPath !== sigPath) throw new Error(`${src.split('/').pop()} was signed for another place (${signedPath}) – nothing was restored`)
   const pass = new PassThrough()
   pass.on('data', (c: Buffer) => mac.update(c))
   const abort = new AbortController()
@@ -240,8 +266,7 @@ export async function restoreToStaging (w: RestoreWork, job: Job): Promise<strin
   const readErr = await readDone
   if (readErr) throw readErr
   if (pipeErr) throw pipeErr
-  const got = mac.digest('hex')
-  if (!expected || expected.length !== got.length || !timingSafeEqual(Buffer.from(expected), Buffer.from(got))) {
+  if (!macMatches(expected, mac.digest('hex'))) {
     throw new Error(`the signature of ${src.split('/').pop()} does not match – the archive was changed or not made by craftdeck here; nothing was restored`)
   }
   jobLog(job, 'signature of the archive checked')
@@ -252,17 +277,11 @@ export async function restoreToStaging (w: RestoreWork, job: Job): Promise<strin
 }
 
 /** Copies an archive into a local file and checks its signature on the way (a dump that is loaded afterwards). */
-export async function fetchVerifiedArchive (src: string, sigKey: string, rcloneConfig: string | null, dest: string): Promise<void> {
-  if (!/^[0-9a-f]{64}$/.test(sigKey)) throw new Error('archive: no signature key')
-  let sigText = ''
-  if (src.startsWith('/')) { try { sigText = readFileSync(src + SIG, 'utf8') } catch {} } else {
-    const r = await rclone(rcloneConfig, ['cat', src + SIG], { maxOut: 4096 })
-    if (r.code === 0) sigText = r.stdout
-  }
-  let expected = ''
-  try { expected = String(JSON.parse(sigText).mac || '') } catch {}
-  if (!expected) throw new Error(`${src.split('/').pop()} has no signature – it was not made by craftdeck here; download it and load it by hand if you trust it`)
-  const mac = createHmac('sha256', Buffer.from(sigKey, 'hex'))
+export async function fetchVerifiedArchive (src: string, sigKey: string, sigPath: string, rcloneConfig: string | null, dest: string): Promise<void> {
+  if (!archiveAt(src, sigPath)) throw new Error('archive: signature path does not fit the archive')
+  const mac = archiveMac(sigKey, sigPath)
+  const { mac: expected, path: signedPath } = await readSignature(src, rcloneConfig)
+  if (signedPath !== sigPath) throw new Error(`${src.split('/').pop()} was signed for another place (${signedPath}) – nothing was loaded`)
   const pass = new PassThrough()
   pass.on('data', (c: Buffer) => mac.update(c))
   const ws = createWriteStream(dest, { mode: 0o600 })
@@ -271,8 +290,7 @@ export async function fetchVerifiedArchive (src: string, sigKey: string, rcloneC
   if (src.startsWith('/')) await new Promise<void>((res, rej) => { const rs = createReadStream(src); rs.on('error', rej); rs.on('end', () => res()); rs.pipe(pass) })
   else { const r = await rclone(rcloneConfig, ['cat', src], { stdoutTo: pass }); if (r.code !== 0) { pass.destroy(); throw rcloneError(r, 'reading the archive') } }
   await written
-  const got = mac.digest('hex')
-  if (expected.length !== got.length || !timingSafeEqual(Buffer.from(expected), Buffer.from(got))) {
+  if (!macMatches(expected, mac.digest('hex'))) {
     rmSync(dest, { force: true })
     throw new Error(`the signature of ${src.split('/').pop()} does not match – it was changed or not made by craftdeck here; nothing was loaded`)
   }
