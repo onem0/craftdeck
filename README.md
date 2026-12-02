@@ -77,6 +77,10 @@ reload.
   (sha512) and update checks, worlds (gamerules, border, new/switch/archive), modules (generic pages rendered from
   plugin schemas), automation (date/time or cron → commands, broadcasts, restarts, module actions), audit log.
   Works on phones, dark mode.
+- **Web pages of the servers** – maps, statistics and other plugin web servers through one port of craftdeck
+  (`http://<host>:8421/<server>/<port>/`, also for services on remote nodes, WebSockets included) with the panel
+  password, an own password or no login per page – on another origin than the panel, so a page can never act as you
+  there ([docs/web.md](docs/web.md)).
 - **MCP server** – AI assistants (Claude, IDEs, your own bots) connect to `/mcp` with a token. Every tool is its own
   permission – e.g. *add to whitelist* without *remove from whitelist* – limited to servers, tasks, modules or
   LuckPerms groups and by limits on each call: *only the gamerule `keep_inventory`*, *only the module setting
@@ -146,6 +150,7 @@ See [docs/updates.md](docs/updates.md).
 - [MCP server](docs/mcp.md) – tokens with per-tool permissions for AI assistants, limits, connecting clients
 - [In-game commands](docs/commands.md) – `/cloud`: sub commands, permissions, exec allowlist, security
 - [Backups](docs/backups.md) – targets, plans, incremental vs. archive, retention, safety backups, restores, recovery kit
+- [Web pages](docs/web.md) – plugin web servers (maps, statistics) through the web port: addresses, logins, tunnels, security
 - [Updates](docs/updates.md) – channels, what happens on an update, rollback, bridges, program vs. network folder
 - [CLI](docs/cli.md) · [HTTP API](docs/api.md) · [Security](docs/security.md) · [Development](docs/development.md)
 

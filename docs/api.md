@@ -23,6 +23,8 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 - Live data: `GET /api/v1/events?stream=1` (network events) and `GET /api/v1/servers/:id/console/stream` are
   server-sent event streams.
 - `GET /api/v1/routes` returns this list.
+- The [web pages of the servers](web.md) are not part of this API: they are served on the web port
+  (`/<server or task>/<port>/`); here are only their settings (`/servers/:id/web`, `/webs`, `web` in `/settings`).
 - Server routes of a service on a [remote node](nodes.md) (`/servers/:id/files`, `…/plugins`, `…/worlds`, logs,
   console stream …) are answered by that node's agent; the panel passes them on, also jobs and streams.
 
@@ -237,3 +239,6 @@ Base URL: `http://<panel>/api/v1` (the CLI uses `http://127.0.0.1:8420/api/v1`).
 | `POST` | `/api/v1/backups/oauth/start` | Sign in to a cloud drive (body: type drive\|onedrive\|dropbox, clientId, clientSecret): the address to open |
 | `POST` | `/api/v1/backups/oauth/finish` | Finish the sign-in (body: session, redirect – the address the browser was sent to): the token for the new target |
 | `POST` | `/api/v1/backups/oauth/cancel` | Cancel a sign-in |
+| `GET` | `/api/v1/servers/:id/web` | Web pages of a server: the TCP ports its process listens on (besides game/RCON), whether they answer HTTP, who may open them, and the web port settings |
+| `PUT` | `/api/v1/servers/:id/web/:port` | Who may open a web page of the server (body: auth panel\|password\|public\|off\|default, password (for auth password), for: server\|task – a setting for the task applies to all its services) |
+| `GET` | `/api/v1/webs` | Web pages of all servers (ports, HTTP, who may open them) and the web port settings |

@@ -5,6 +5,18 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- **Web pages of the servers** (server tab *Web*, Settings → *Web pages*, `craftdeck web`, [docs/web.md](docs/web.md)):
+  every TCP port a server's own process listens on (BlueMap, Dynmap, Plan …) is reachable at
+  `http://<host>:<web port>/<server>/<port>/` – the web port is the panel port + 1 by default (8421), on the panel's
+  bind addresses. `/<task>/<port>/` leads to the first running service of a task (stable for dynamic services).
+  - Who may open a page, per port (or for all services of a task): the panel password (default; an open panel session
+    of the same host is enough), an own password, everybody, or nobody. Logins in HttpOnly cookies, throttled,
+    audited.
+  - Services on remote nodes through the SSH tunnel (the agent connects only to ports of its services); WebSockets
+    are passed through; redirects and cookies of the pages get the prefix.
+  - A public address for tunnels/reverse proxies (`web.publicUrl`) and an own IP allowlist (`web.allowlist`).
+  - Security: another origin than the panel, so scripts of a page cannot use the panel; the cookies of the panel
+    never reach a page; never the game/RCON port or anything else on the machine.
 - **Backups** (Backups page, server tab *Backups*, `craftdeck backup`, [docs/backups.md](docs/backups.md)):
   - **Targets:** a local folder, S3 (AWS, Cloudflare R2, Wasabi, MinIO, Backblaze, Hetzner …), Samba/SMB, SFTP (host
     key pinned), WebDAV/Nextcloud, Google Drive, OneDrive, Dropbox (sign-in from the panel, also when the browser runs

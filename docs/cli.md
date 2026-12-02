@@ -80,6 +80,9 @@ craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1
   cloud template world <group/name> <world.zip> [--name world]       world upload with level.dat/version check
   cloud template download <group/name> <out.zip> [--path P] | rm <group/name> <path> | mkdir <group/name> <path>
   cloud template modrinth <group/name> <project> [--version ID] [--mc 26.3]
+  web [list] | show <server>               web pages of the servers (maps, statistics …): ports, HTTP, who may open them, addresses (docs/web.md)
+  web set <server> <port> panel|password|public|off|default [--for task] [--password P]
+                                           who may open a page (password: --password or stdin; --for task: all services of its task)
   mcp status | on | off                    MCP server at /mcp for AI assistants (docs/mcp.md): on/off, endpoints, tokens
   mcp permissions                          what a token can be allowed: permission ids, risk, limits, tools
   mcp token list | show <token>            <token> = name or id

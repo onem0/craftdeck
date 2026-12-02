@@ -73,6 +73,8 @@ prepared and run there; everything else is the same as on the panel machine:
   port ranges of the node,
 - the bridge on the services (SDK, modules, settings, player tracking), LuckPerms with the network database,
 - the server pages: console, logs, players, `server.properties`, files, plugins and Modrinth, worlds, JVM,
+- [web pages](web.md) of the services (maps, statistics …) through the panel's web port – the agent connects to them on
+  the node, no port of the node has to be opened,
 - the proxy registers the services of the node – dynamic ones, and static ones once the proxy runs the current
   bridge (**Updates** page; static services of the panel machine stay in `velocity.toml`),
 - [backups](backups.md) of static services: to S3, SMB, SFTP and WebDAV the node writes directly (the agent gets the

@@ -41,6 +41,20 @@ craftdeck controls game servers – whoever can use it can run console commands.
   other tasks cannot take it over; an admin has to add their task as a provider.
 - **Security headers:** `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, same-origin COOP/CORP.
 
+## Web pages of the servers
+
+- Web pages of plugins (maps, statistics …) are served on a **port of their own** (`web.port`, default panel port + 1,
+  on the panel's bind addresses), never below the panel's address: a script of a page cannot read the panel or use
+  its API (other origin; the panel refuses foreign `Origin`s, answers no CORS, the CSRF header cannot be sent
+  cross-origin, the session cookie is HttpOnly). See [web.md](web.md).
+- Only TCP ports the server's own java process listens on, never its game or RCON port, nothing else on the machine;
+  services on remote nodes through the agent (agent token, only ports of its services).
+- Who may open a page is set per port: the panel password (default), an own password (bcrypt), everybody, or nobody.
+  Logins are HttpOnly, `SameSite=Lax` cookies of the web port; 5 wrong passwords per minute and address are refused.
+- Cookies of the panel and of the web port never reach a page; a page cannot set them, and `Clear-Site-Data` /
+  `Service-Worker-Allowed` of pages are dropped. Host check and IP allowlist (`web.allowlist`, default the panel's) as
+  on the panel. All pages share the web port's origin – give pages of untrusted plugins "Nobody".
+
 ## What the panel may touch
 
 - **Files:** only inside registered server directories, resolved with `realpath` (no `..`, no symlinks pointing
@@ -108,7 +122,8 @@ craftdeck controls game servers – whoever can use it can run console commands.
   at the first connection and checked on every one after (`StrictHostKeyChecking=yes`, no user SSH config, no SSH
   agent). As root, the installation creates a user `craftdeck` for the agent and the servers.
 - The node agent listens on `127.0.0.1` only and accepts nothing without its agent token (mode 600 on both machines);
-  it answers only its own routes and the server pages of its services.
+  it answers only its own routes and the server pages of its services, and opens connections (CONNECT) only to ports
+  its services listen on (web pages).
 - From a node, the panel machine is reachable only through the node's tunnel, and there only `/api/v1/sdk/*` with
   the token of a service of that node. A compromised node cannot use the panel's API, UI or API token.
 - A node gets what its services need: the forwarding secret, the LuckPerms database credentials (while permissions
