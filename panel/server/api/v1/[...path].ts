@@ -13,6 +13,7 @@ import { registerPermissionRoutes } from '../../api-routes/permissions'
 import { registerProxyRoutes } from '../../api-routes/proxy'
 import { registerMcpRoutes } from '../../api-routes/mcp'
 import { registerAgentRoutes } from '../../api-routes/agent'
+import { registerBackupRoutes } from '../../api-routes/backups'
 
 if (!routeTable.length) {
   registerCoreRoutes()
@@ -28,6 +29,7 @@ if (!routeTable.length) {
   registerPermissionRoutes()
   registerProxyRoutes()
   registerMcpRoutes()
+  registerBackupRoutes()
   if (IS_AGENT) registerAgentRoutes()
 }
 
@@ -39,6 +41,35 @@ export default defineEventHandler(async (event) => {
   if (IS_AGENT && !agentAllows(m.def.path)) throw createError({ statusCode: 404, statusMessage: `No route ${event.method} /api/v1${path} on a node agent` })
   // server pages of a service on a remote node: its agent answers them
   const node = forwardedNode(m.def.path, m.params)
+  // a risky change (update, plugin install, world change): a safety backup of the server first (docs/backups.md)
+  const safety = safetyFor(event.method.toUpperCase(), m.def.path, m.params)
+  if (safety) {
+    const b = await readBody(event).catch(() => undefined)
+    const q = event.path.indexOf('?')
+    const who = actorOf(event)
+    const proceed = async (job: Job): Promise<unknown> => {
+      await safetyBackup(safety.server, safety.action, job, who)
+      const res: any = node
+        ? await agentRequest(node, event.method.toUpperCase(), path + (q >= 0 ? event.path.slice(q) : ''), b ?? {}, { timeoutMs: 120_000 })
+        : await m.def.handler(event, m.params)
+      if (node && event.method !== 'GET') audit(who, m.def.audit || 'node.request', m.params.id ?? null, { node: node.id, route: `${event.method} ${m.def.path}` }, true)
+      else if (m.def.audit) audit(who, m.def.audit, m.params.id ?? null, undefined, true)
+      return res
+    }
+    if (safety.job) {
+      const title = ({ serverUpdate: 'server.update', pluginUpdate: 'plugin.update', pluginInstall: 'plugin.install', worldChange: 'world.change', restore: 'backup.restore' } as Record<string, string>)[safety.action] || 'backup.safety'
+      return startJob(title, m.params.id ?? null, who, async (job) => {
+        const res: any = await proceed(job)
+        // the action itself is a job (here or on the node): follow it
+        if (res && typeof res === 'object' && typeof res.id === 'string' && ['running', 'done', 'failed'].includes(res.state) && Array.isArray(res.log)) {
+          return node ? followAgentJob(node, res.id, job) : followLocalJob(getJob(res.id), job)
+        }
+        return res
+      })
+    }
+    const job: Job = { id: 'inline', title: 'backup.safety', target: m.params.id ?? null, state: 'running', log: [], started: new Date().toISOString() }
+    return (await proceed(job)) ?? { ok: true }
+  }
   if (node) {
     const q = event.path.indexOf('?')
     // the path as the client sent it (segments still encoded), the agent matches it the same way

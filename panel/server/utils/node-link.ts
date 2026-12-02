@@ -271,6 +271,16 @@ export async function pullStaged (n: NodeEntry, remoteDir: string, localDir: str
   await rsync(n, ['-rt', '--no-links', '--no-devices', '--no-specials', rsyncDest(n, remoteDir + '/'), localDir.replace(/\/?$/, '/')])
 }
 
+/**
+ * A copy of a service folder of the node on the panel (backups to targets only the panel writes to): only changes
+ * move, files gone on the node go here too. excludes: globs relative to the folder (same meaning as the backup's).
+ */
+export async function rsyncMirrorFrom (n: NodeEntry, remoteDir: string, localDir: string, excludes: string[]): Promise<void> {
+  mkdirSync(localDir, { recursive: true, mode: 0o700 })
+  const pats = excludes.flatMap(e => ['--exclude', e.startsWith('**') ? e : '/' + e])
+  await rsync(n, ['-a', '--delete', '--delete-excluded', ...pats, '--exclude', '/.craftdeck-restore-*', rsyncDest(n, remoteDir + '/'), localDir.replace(/\/?$/, '/')], 6 * 3_600_000)
+}
+
 /** The templates a service needs, as exact copies on the node (a template that is gone is removed there too). */
 export async function syncTemplates (n: NodeEntry, refs: string[], job: Job | null): Promise<void> {
   const base = remotePath(n, join(n.remote!.dir, 'templates'))
@@ -706,7 +716,7 @@ export function forwardToAgent (event: H3Event, n: NodeEntry, path: string, targ
 }
 
 /** A job the agent started for a forwarded request, followed by a job of the panel. */
-async function followAgentJob (n: NodeEntry, id: string, job: Job): Promise<unknown> {
+export async function followAgentJob (n: NodeEntry, id: string, job: Job): Promise<unknown> {
   let seen = 0
   for (;;) {
     const j = await agentRequest<Job>(n, 'GET', `/jobs/${encodeURIComponent(id)}`, undefined, { timeoutMs: 15_000 })

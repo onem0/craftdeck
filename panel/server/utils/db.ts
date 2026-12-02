@@ -76,7 +76,43 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     }
   },
   // server list icons of the proxy (64×64 PNG), referenced by id from the bridge settings (see icons.ts)
-  `CREATE TABLE IF NOT EXISTS proxy_icons (id TEXT PRIMARY KEY, name TEXT NOT NULL, png BLOB NOT NULL, created TEXT NOT NULL);`
+  `CREATE TABLE IF NOT EXISTS proxy_icons (id TEXT PRIMARY KEY, name TEXT NOT NULL, png BLOB NOT NULL, created TEXT NOT NULL);`,
+  // backups (see backup-*.ts): every run, and the snapshots of every target as the target last listed them
+  `CREATE TABLE IF NOT EXISTS backup_runs (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     kind TEXT NOT NULL,        -- backup | restore | check | prune
+     plan TEXT,                 -- plan id (NULL: safety backup, restore …)
+     target TEXT NOT NULL,
+     source TEXT NOT NULL,      -- server:<id> | template:<ref> | templates | craftdeck | luckperms
+     reason TEXT NOT NULL,      -- schedule | manual | automation | safety:<action> | seed
+     actor TEXT,
+     state TEXT NOT NULL,       -- running | done | failed | skipped
+     started TEXT NOT NULL,
+     finished TEXT,
+     snapshot TEXT,             -- restic snapshot id or archive path
+     bytes_added INTEGER,
+     bytes_total INTEGER,
+     files INTEGER,
+     message TEXT,
+     job TEXT
+   );
+   CREATE INDEX IF NOT EXISTS backup_runs_started ON backup_runs(started);
+   CREATE INDEX IF NOT EXISTS backup_runs_source ON backup_runs(source, started);
+   CREATE TABLE IF NOT EXISTS backup_snapshots (
+     target TEXT NOT NULL,
+     id TEXT NOT NULL,          -- restic snapshot id or archive path below <target>/archives
+     kind TEXT NOT NULL,        -- restic | archive
+     source TEXT,
+     plan TEXT,
+     safety INTEGER NOT NULL DEFAULT 0,
+     time TEXT NOT NULL,
+     size INTEGER,
+     base TEXT,                 -- folder the snapshot was taken of (restic)
+     paths TEXT,                -- JSON: what of that folder it holds (relative; ["."] = all)
+     tags TEXT,                 -- JSON
+     PRIMARY KEY (target, id)
+   );
+   CREATE INDEX IF NOT EXISTS backup_snapshots_source ON backup_snapshots(source, time);`
 ]
 
 export function useDb (): DatabaseSync {

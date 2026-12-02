@@ -1,6 +1,6 @@
 // Automation ("what should happen"): rules with a trigger and a list of actions.
 // Triggers: fixed date/time or cron. Actions: console command, broadcast, start/stop/restart, module action
-// (any action a plugin offers through the craftdeck SDK, e.g. "reload" or "announce").
+// (any action a plugin offers through the craftdeck SDK, e.g. "reload" or "announce"), a backup plan.
 // Missed one-shot rules (panel was not running) are caught up on start if catch_up is set, otherwise marked as missed.
 import { Cron } from 'croner'
 
@@ -15,6 +15,7 @@ export type Action =
   | { type: 'restart'; server: string; warnSeconds?: number }
   | { type: 'start'; server: string }
   | { type: 'stop'; server: string; warnSeconds?: number }
+  | { type: 'backup'; plan: string; sources?: string[] }
 
 export interface Rule { id: number; name: string; enabled: boolean; trigger: Trigger; actions: Action[]; catchUp: boolean; lastRun: string | null; lastResult: string | null; missed: string | null; created: string; updated: string; nextRun: string | null }
 
@@ -61,6 +62,7 @@ function validate (trigger: Trigger, actions: Action[]): void {
       case 'command': getServer(a.server); oneLine(a.command, 1000); break
       case 'broadcast': oneLine(a.message, 500); break
       case 'restart': case 'start': case 'stop': getServer(a.server); break
+      case 'backup': { const p = getPlan(a.plan); for (const x of a.sources || []) if (!p.sources.includes(x)) throw createError({ statusCode: 400, statusMessage: `${x} is not a source of plan ${p.id}` }); break }
       default: throw createError({ statusCode: 400, statusMessage: 'Unknown action' })
     }
   }
@@ -107,6 +109,11 @@ async function runRuleAction (a: Action, job: Job): Promise<string> {
     case 'restart': await restartServer(getServer(a.server), job, a.warnSeconds); return 'restarted'
     case 'start': await startServer(getServer(a.server), job); return 'started'
     case 'stop': await stopServer(getServer(a.server), job, { warnSeconds: a.warnSeconds }); return 'stopped'
+    case 'backup': {
+      const inner = startPlanRun(a.plan, { reason: 'automation', actor: SYSTEM, sources: a.sources })
+      const r = await followLocalJob(inner, job) as { backups?: number }
+      return `${r?.backups ?? 0} backup(s) done`
+    }
     default: throw new Error(`unsupported action ${(a as { type: string }).type}`)
   }
 }

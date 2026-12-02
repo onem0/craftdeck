@@ -110,7 +110,7 @@ export function parseCliArgs (argv: string[]): { flags: Record<string, string | 
 }
 
 /** Aliases of the CLI, mapped to their command before the checks. */
-const CLI_ALIASES: Record<string, string> = { plugins: 'plugin', modules: 'module', updates: 'update', permissions: 'perms', '-h': 'help' }
+const CLI_ALIASES: Record<string, string> = { plugins: 'plugin', modules: 'module', updates: 'update', permissions: 'perms', backups: 'backup', '-h': 'help' }
 
 /**
  * What /cloud exec may run: per CLI command its allowed sub commands ('*' = all). Not here, on purpose
@@ -129,6 +129,8 @@ export const EXEC_ALLOW: Record<string, '*' | string[]> = {
   world: ['info', 'gamerules', 'gamerule', 'border', 'time', 'weather', 'new', 'switch', 'archive'],
   cloud: ['status', 'maintenance', 'group', 'task', 'service', 'template'],
   update: ['status', 'check', 'bridges'],
+  // backups: look and back up now – no restores, downloads, recovery kits, no changes of targets or plans (docs/backups.md)
+  backup: ['status', 'list', 'runs', 'run', 'plans', 'targets', 'files'],
   perms: ['status', 'enable', 'disable', 'luckperms', 'groups', 'group', 'users', 'user', 'who', 'check', 'tracks', 'track']
 }
 const CLOUD_SUBS: Record<string, string[]> = {

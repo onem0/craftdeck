@@ -172,6 +172,59 @@ export function defaultUpdates (): UpdateConfig {
   return { channel: 'release', branch: 'main', intervalMinutes: 360, autoInstall: false, window: '04:00-05:00', prerelease: false, keep: 3, skip: null }
 }
 
+/** Backups (docs/backups.md): where to (targets), what and when (plans), and the automatic backups before risky actions. */
+export type BackupTargetType = 'local' | 's3' | 'smb' | 'sftp' | 'webdav' | 'drive' | 'onedrive' | 'dropbox'
+
+export interface BackupTarget {
+  id: string // e.g. "nas" – the rclone remote is "t_<id>"
+  name: string
+  type: BackupTargetType
+  path: string // local: absolute folder; s3: bucket/prefix; smb: share/folder; others: folder on the remote
+  options: Record<string, string> // settings without secrets (host, user, endpoint …) – secrets are in secrets/backup/
+  auto?: boolean // created by craftdeck (the local repository of the safety backups)
+  createdAt?: string
+}
+
+export interface BackupRetention { last: number; hourly: number; daily: number; weekly: number; monthly: number; yearly: number }
+
+export interface BackupPlan {
+  id: string
+  name: string
+  enabled: boolean
+  sources: string[] // "server:<id>", "template:<group/name>", "templates", "craftdeck", "luckperms"
+  include: string[] // relative paths or globs, @worlds @plugins @configs; empty = everything
+  exclude: string[] // globs
+  mode: 'incremental' | 'archive' // restic (deduplicated, encrypted) or a full tar archive every time
+  compression: 'gzip' | 'zstd' // archive mode
+  targets: string[] // 1–3 target ids
+  schedule: { cron: string; timezone?: string } | null // null: only by hand or from the automation
+  retention: BackupRetention
+  consistency: 'save' | 'stop' // running servers: save-off/save-all around the backup, or stop → back up → start
+  createdAt?: string
+}
+
+export interface BackupSafety {
+  enabled: boolean
+  target: string // target id (default: the local repository "safety")
+  keepLast: number
+  minIntervalMinutes: number // no second safety backup of a server within this time
+  on: { restore: boolean; serverUpdate: boolean; pluginUpdate: boolean; pluginInstall: boolean; worldChange: boolean }
+}
+
+export interface BackupConfig {
+  targets: BackupTarget[]
+  plans: BackupPlan[]
+  safety: BackupSafety
+}
+
+export function defaultBackups (): BackupConfig {
+  return {
+    targets: [],
+    plans: [],
+    safety: { enabled: true, target: 'safety', keepLast: 5, minIntervalMinutes: 10, on: { restore: true, serverUpdate: true, pluginUpdate: true, pluginInstall: true, worldChange: false } }
+  }
+}
+
 export interface ExtraPriority extends PriorityConfig {
   tmux: string
   name: string
@@ -195,6 +248,7 @@ export interface PanelConfig {
   permissions?: PermissionsConfig
   setup?: SetupState
   mcp: { enabled: boolean } // MCP server at /mcp (tokens and their permissions are in the database)
+  backups: BackupConfig
   agent?: { sdkApi: string } // only on a node agent (CRAFTDECK_ROLE=agent): set by the panel
   integrations: {
   }
@@ -241,6 +295,7 @@ function defaults (): PanelConfig {
     cloud: defaultCloud(),
     updates: defaultUpdates(),
     mcp: { enabled: false },
+    backups: defaultBackups(),
     integrations: {},
     network: { defaultStopWarningSeconds: 60, newServerBaseDir: homedir(), portRangeStart: 25566 }
   }
@@ -294,7 +349,14 @@ export function getConfig (): PanelConfig {
     extraPriority: raw.extraPriority || [],
     cloud: { ...d.cloud, ...(raw.cloud || {}) },
     updates: { ...d.updates, ...(raw.updates || {}) },
-    mcp: { ...d.mcp, ...(raw.mcp || {}) }
+    mcp: { ...d.mcp, ...(raw.mcp || {}) },
+    backups: {
+      ...d.backups,
+      ...(raw.backups || {}),
+      targets: raw.backups?.targets || [],
+      plans: raw.backups?.plans || [],
+      safety: { ...d.backups.safety, ...(raw.backups?.safety || {}), on: { ...d.backups.safety.on, ...(raw.backups?.safety?.on || {}) } }
+    }
   }
   return cached
 }
@@ -312,6 +374,7 @@ function withHomePaths<T extends Partial<PanelConfig>> (c: T, fix: (p: string) =
     if (Array.isArray(t.envFiles)) t.envFiles = t.envFiles.map(x => f(x)!)
   }
   if (c.updates?.sourceDir) c.updates.sourceDir = f(c.updates.sourceDir)
+  for (const t of c.backups?.targets || []) if (t.type === 'local') t.path = f(t.path)!
   if (c.network?.newServerBaseDir) c.network.newServerBaseDir = f(c.network.newServerBaseDir)!
   return c
 }

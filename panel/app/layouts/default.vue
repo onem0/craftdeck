@@ -40,6 +40,7 @@ const items = computed(() => [[
   { label: t('nav.permissions'), icon: 'i-lucide-shield-check', to: '/permissions' },
   { label: t('nav.modules'), icon: 'i-lucide-puzzle', to: '/modules' },
   { label: t('nav.automation'), icon: 'i-lucide-calendar-clock', to: '/automation' },
+  { label: t('nav.backups'), icon: 'i-lucide-archive', to: '/backups' },
   { label: t('nav.mcp'), icon: 'i-lucide-bot', to: '/mcp-server' },
   { label: t('nav.audit'), icon: 'i-lucide-scroll-text', to: '/audit' },
   { label: t('nav.updates'), icon: 'i-lucide-arrow-up-circle', to: '/updates', badge: updates.value?.available ? '1' : updates.value?.bridges?.some((b: any) => b.state === 'outdated') ? '!' : undefined },

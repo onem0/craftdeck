@@ -330,6 +330,7 @@ function suggestions (scope: string): { label: string; value: string }[] {
     case 'modules': return tg.modules.map((m: any) => ({ label: m.id, value: m.id }))
     case 'actions': return tg.modules.flatMap((m: any) => [m.id, ...m.actions.map((a: string) => `${m.id}/${a}`)]).map((v: string) => ({ label: v, value: v }))
     case 'rules': return tg.rules.map((r: any) => ({ label: `${r.id} · ${r.name}`, value: String(r.id) }))
+    case 'plans': return (tg.plans || []).map((x: any) => ({ label: `${x.id} · ${x.name}`, value: x.id }))
     case 'destinations': return [...groups, ...tg.servers.map((x: string) => `service:${x}`)].map((v: string) => ({ label: v, value: v }))
     default: return []
   }

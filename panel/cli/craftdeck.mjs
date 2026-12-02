@@ -21,6 +21,7 @@ for (let i = 0; i < argv.length; i++) {
     if (k === 'action') (flags.actions ||= []).push(flags[k])
     if (k === 'allow') (flags.allows ||= []).push(flags[k])
     if (k === 'limit') (flags.limits ||= []).push(flags[k])
+    if (['source', 'target', 'include', 'exclude', 'opt', 'secret', 'path'].includes(k)) (flags[k + 's'] ||= []).push(flags[k])
   } else args.push(a)
 }
 const JSON_OUT = !!flags.json
@@ -232,6 +233,28 @@ const HELP = `craftdeck – manage the Minecraft network (panel CLI, talks to ${
   update bridges                            bridge plugin of every service: current / outdated
   update bridge <service> now|on-restart|cancel [--warn S]   swap it (now = restart with the usual warning)
   update rolling <task> [--warn S]          replace dynamic services with an outdated bridge (empty ones first)
+  backup [status]                           targets, plans (next/last run), warnings (docs/backups.md)
+  backup target list | test <id> | check <id> [--read-data] | remove <id> | reset-host-key <id>
+  backup target add <id> --type local|s3|smb|sftp|webdav --path P [--name N] [--opt key=value ...] [--secret key=value ...]
+                    [--key K]               options/secrets per type: craftdeck api GET /backups/types (cloud drives: panel only)
+  backup target set <id> [--name N] [--path P] [--opt key=value ...] [--secret key=value ...]
+  backup kit <target> [--out file.json]     recovery kit (settings, credentials, key) – keep it somewhere else
+  backup kit-done <target>                  mark the kit as stored safely
+  backup kit import <file.json>             a target from a recovery kit (e.g. on a new installation)
+  backup plan list | show <id> | remove <id> | enable|disable <id>
+  backup plan add <name> --source server:ID|template:G/N|templates|craftdeck|luckperms [--source ...] --target ID [--target ...]
+                    [--mode incremental|archive] [--compression gzip|zstd] [--include @worlds|PATH|GLOB ...] [--exclude GLOB ...]
+                    [--cron "0 3 * * *" | --manual] [--keep last=0,hourly=0,daily=7,weekly=4,monthly=12,yearly=3] [--stop]
+  backup plan set <id> [same options; --source/--target/--include/--exclude replace the lists]
+  backup run <plan> [--source S ...]        back up now (only these sources of the plan)
+  backup list [--source S] [--target ID] [--refresh]   backups at the targets
+  backup runs [--plan ID] [--source S] [--limit N]     history of backups and restores
+  backup files <target> <snapshot> [path]   one folder of an incremental backup
+  backup restore <target> <snapshot> [--path P ...] [--start] [--no-safety] [--warn S] [--into SOURCE]
+                                           servers are stopped, backed up first (safety backup) and started again
+  backup download <target> <snapshot> [--path P] [--out FILE]
+  backup safety [on|off] [--keep N] [--interval MIN] [--target ID] [--before restore,serverUpdate,pluginUpdate,pluginInstall,worldChange]
+  backup seed [--server ID ...]             a first safety backup of every (or these) server(s)
 
 Global: --json (machine readable), --actor NAME (shown in the audit log), CRAFTDECK_URL, CRAFTDECK_TOKEN, CRAFTDECK_HOME`
 
@@ -318,9 +341,122 @@ async function main () {
     case 'perms': case 'permissions': return permsCmd(c, r)
     case 'proxy': return proxyCmd(c, r)
     case 'mcp': return mcpCmd(c, r)
+    case 'backup': case 'backups': return backupCmd(c, r)
     case 'routes': return out(await get('/routes'), rs => rs.forEach(x => console.log(`${x.method.padEnd(6)} ${x.path.padEnd(52)} ${x.summary}`)))
   }
   die(`unknown command – craftdeck help`)
+}
+
+// ---------------------------------------------------------------- backups
+
+function keepOpt (v) {
+  const out = {}
+  for (const part of String(v).split(',')) {
+    const [k, n] = part.split('=')
+    if (!['last', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'].includes(k) || !/^\d+$/.test(n || '')) die(`--keep: e.g. daily=7,weekly=4,monthly=12 (got "${part}")`)
+    out[k] = Number(n)
+  }
+  return out
+}
+
+function planBody (name) {
+  const b = {}
+  if (name !== undefined) b.name = name
+  if (flags.name) b.name = flags.name
+  if (flags.sources) b.sources = flags.sources
+  if (flags.targets) b.targets = flags.targets
+  if (flags.includes) b.include = flags.includes.filter(x => x !== '.')
+  if (flags.excludes) b.exclude = flags.excludes
+  if (flags.mode) b.mode = flags.mode
+  if (flags.compression) b.compression = flags.compression
+  if (flags.cron) b.schedule = { cron: flags.cron }
+  if (flags.manual) b.schedule = null
+  if (flags.keep) b.retention = keepOpt(flags.keep)
+  if (flags.stop) b.consistency = 'stop'
+  if (flags.save) b.consistency = 'save'
+  if (flags.enabled) b.enabled = true
+  if (flags.disabled) b.enabled = false
+  return b
+}
+
+const fmtSize = n => n === null || n === undefined ? '' : n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1e3) + ' kB'
+
+async function backupCmd (c, r) {
+  switch (c) {
+    case undefined: case 'status': return out(await get('/backups'), (d) => {
+      console.log('Targets')
+      table(d.targets.map(t => ({ id: t.id, name: t.name, type: t.type, path: t.path, kit: t.auto ? '–' : t.state.kitConfirmedAt ? 'stored' : 'NOT STORED', check: t.state.lastCheck ? (t.state.lastCheck.ok ? 'ok' : 'PROBLEM') : '' })), ['id', 'name', 'type', 'path', 'kit', 'check'])
+      console.log('\nPlans')
+      table(d.plans.map(p => ({ id: p.id, name: p.name, sources: p.sources.join(','), targets: p.targets.join(','), mode: p.mode, next: p.nextRun || (p.schedule ? '' : 'manual'), last: p.lastRun ? `${p.lastRun.started} ${p.lastRun.state}` : '' })), ['id', 'name', 'sources', 'targets', 'mode', 'next', 'last'])
+      console.log(`\nSafety backups: ${d.safety.enabled ? 'on' : 'off'} (target ${d.safety.target}, keep ${d.safety.keepLast}, before: ${Object.entries(d.safety.on).filter(([, v]) => v).map(([k]) => k).join(', ')})`)
+      if (d.queue.current) console.log(`Running: ${d.queue.current} (${d.queue.waiting} waiting)`)
+      for (const w of d.warnings) console.log(`! ${w.message}`)
+    })
+    case 'target': case 'targets': {
+      const [sub, id] = c === 'targets' ? ['list'] : r
+      switch (sub) {
+        case undefined: case 'list': return out((await get('/backups')).targets, ts => table(ts.map(t => ({ id: t.id, name: t.name, type: t.type, path: t.path, initialized: t.state.initialized ? 'yes' : 'no', usage: t.state.usage ? fmtSize(t.state.usage.bytes) : '' })), ['id', 'name', 'type', 'path', 'initialized', 'usage']))
+        case 'add': return job(await post('/backups/targets', { id: need(id, 'target id'), name: flags.name || id, type: need(flags.type, '--type'), path: need(flags.path, '--path'), options: kv(flags.opts || []), secrets: Object.fromEntries(Object.entries(kv(flags.secrets || [])).map(([k, v]) => [k, String(v)])), key: flags.key }))
+        case 'set': return job(await put(P`/backups/targets/${need(id, 'target id')}`, { ...(flags.name ? { name: flags.name } : {}), ...(flags.path ? { path: flags.path } : {}), ...(flags.opts ? { options: kv(flags.opts) } : {}), secrets: Object.fromEntries(Object.entries(kv(flags.secrets || [])).map(([k, v]) => [k, String(v)])) }))
+        case 'test': return out(await post(P`/backups/targets/${need(id, 'target id')}/test`), x => console.log(`✔ ${x.message}`))
+        case 'check': return job(await post(P`/backups/targets/${need(id, 'target id')}/check`, { readData: !!flags['read-data'] }))
+        case 'remove': return out(await del(P`/backups/targets/${need(id, 'target id')}`), () => console.log(`✔ target ${id} removed (its backups stay where they are)`))
+        case 'reset-host-key': return out(await post(P`/backups/targets/${need(id, 'target id')}/reset-host-key`))
+      }
+      break
+    }
+    case 'kit': {
+      if (r[0] === 'import') {
+        const f = need(r[1], 'kit file')
+        if (!existsSync(f)) die(`${f} not found`)
+        return job(await post('/backups/kit', JSON.parse(readFileSync(f, 'utf8'))))
+      }
+      const kit = await get(P`/backups/targets/${need(r[0], 'target id')}/kit`)
+      if (flags.out) { writeFileSync(flags.out, JSON.stringify(kit, null, 2) + '\n', { mode: 0o600 }); console.log(`✔ recovery kit written to ${flags.out} (mode 600) – keep it somewhere else, then: craftdeck backup kit-done ${r[0]}`); return }
+      return console.log(JSON.stringify(kit, null, 2))
+    }
+    case 'kit-done': return out(await post(P`/backups/targets/${need(r[0], 'target id')}/kit-confirmed`), () => console.log('✔ marked as stored'))
+    case 'plan': case 'plans': {
+      const [sub, id] = c === 'plans' ? ['list'] : r
+      switch (sub) {
+        case undefined: case 'list': return out((await get('/backups')).plans, ps => table(ps.map(p => ({ id: p.id, name: p.name, enabled: p.enabled ? 'yes' : 'no', sources: p.sources.join(','), targets: p.targets.join(','), mode: p.mode, schedule: p.schedule?.cron || 'manual', next: p.nextRun || '' })), ['id', 'name', 'enabled', 'sources', 'targets', 'mode', 'schedule', 'next']))
+        case 'show': return out((await get('/backups')).plans.find(p => p.id === id) || die(`unknown plan ${id}`))
+        case 'add': return out(await post('/backups/plans', { ...planBody(need(id, 'plan name')), ...(flags.id ? { id: flags.id } : {}) }), p => console.log(`✔ plan ${p.id} created${p.schedule ? ` (cron ${p.schedule.cron})` : ''}`))
+        case 'set': return out(await put(P`/backups/plans/${need(id, 'plan id')}`, planBody()), p => console.log(`✔ plan ${p.id} saved`))
+        case 'enable': case 'disable': return out(await put(P`/backups/plans/${need(id, 'plan id')}`, { enabled: sub === 'enable' }), p => console.log(`✔ plan ${p.id} ${p.enabled ? 'enabled' : 'disabled'}`))
+        case 'remove': return out(await del(P`/backups/plans/${need(id, 'plan id')}`), () => console.log(`✔ plan ${id} removed (its backups stay at the targets)`))
+      }
+      break
+    }
+    case 'run': return job(await post(P`/backups/plans/${need(r[0], 'plan id')}/run`, flags.sources ? { sources: flags.sources } : {}))
+    case 'list': {
+      const src = flags.sources?.[0], tg = flags.targets?.[0]
+      return out(await get('/backups/snapshots', { source: src, target: tg, refresh: flags.refresh ? 1 : undefined }), ss => table(ss.map(s => ({ time: s.time, target: s.target, id: s.kind === 'restic' ? s.id.slice(0, 8) : s.id, kind: s.kind + (s.safety ? ' (safety)' : ''), source: s.source || '', plan: s.plan || '', size: fmtSize(s.size) })), ['time', 'target', 'id', 'kind', 'source', 'plan', 'size']))
+    }
+    case 'runs': return out(await get('/backups/runs', { plan: flags.plan, source: flags.sources?.[0], limit: flags.limit }), rs => table(rs.map(x => ({ id: x.id, started: x.started, kind: x.kind, source: x.source, target: x.target, reason: x.reason, state: x.state, size: fmtSize(x.bytes_total), added: fmtSize(x.bytes_added), message: (x.message || '').slice(0, 60) })), ['id', 'started', 'kind', 'source', 'target', 'reason', 'state', 'size', 'added', 'message']))
+    case 'files': return out(await get('/backups/files', { target: need(r[0], 'target'), snapshot: need(r[1], 'snapshot'), path: r[2] || '.' }), es => es.forEach(e => console.log(`${e.type === 'dir' ? 'd' : '-'} ${String(e.size ?? '').padStart(12)}  ${e.path}`)))
+    case 'restore': return job(await post('/backups/restore', { target: need(r[0], 'target'), snapshot: need(r[1], 'snapshot'), paths: flags.paths || ['.'], start: !!flags.start, safety: !flags['no-safety'], warnSeconds: flags.warn !== undefined ? Number(flags.warn) : undefined, into: flags.into }))
+    case 'download': {
+      const q = new URLSearchParams({ target: need(r[0], 'target'), snapshot: need(r[1], 'snapshot'), ...(flags.paths ? { path: flags.paths[0] } : {}) })
+      const res = await fetch(`${BASE}/api/v1/backups/download?${q}`, { headers: { authorization: 'Bearer ' + token(), 'x-craftdeck-client': 'cli', 'x-craftdeck-actor': String(flags.actor || process.env.CRAFTDECK_ACTOR || 'cli') } })
+      if (!res.ok) { let m = await res.text(); try { m = JSON.parse(m).statusMessage || m } catch {} die(`${res.status} ${m}`) }
+      const name = flags.out || /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '')?.[1] || 'backup'
+      writeFileSync(name, Buffer.from(await res.arrayBuffer()), { mode: 0o600 })
+      return console.log(`✔ ${name}`)
+    }
+    case 'safety': {
+      if (!r[0] && !flags.keep && !flags.interval && !flags.target && !flags.before) return out((await get('/backups')).safety)
+      const b = {}
+      if (r[0] === 'on' || r[0] === 'off') b.enabled = r[0] === 'on'
+      if (flags.keep) b.keepLast = Number(flags.keep)
+      if (flags.interval !== undefined) b.minIntervalMinutes = Number(flags.interval)
+      if (flags.targets) b.target = flags.targets[0]
+      if (flags.before) { const on = String(flags.before).split(',').map(x => x.trim()); b.on = Object.fromEntries(['restore', 'serverUpdate', 'pluginUpdate', 'pluginInstall', 'worldChange'].map(k => [k, on.includes(k)])) }
+      return out(await put('/backups/safety', b))
+    }
+    case 'seed': return job(await post('/backups/safety/seed', flags.server ? { servers: [flags.server] } : {}))
+  }
+  die('unknown backup command – craftdeck help')
 }
 
 async function server (c, r) {

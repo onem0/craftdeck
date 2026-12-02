@@ -652,6 +652,35 @@ export const MCP_TOOLS: McpTool[] = [
     }
   },
 
+  // ---- backups
+  {
+    name: 'list_backups', perm: 'backups.read', title: 'Backups', description: 'Backup plans (sources, targets, schedule, next and last run), targets (kind, state – never credentials), safety backup settings, warnings, and the latest backup of every source.',
+    input: obj({}), readOnly: true, idempotent: true,
+    run: async (_a, ctx) => {
+      const d = await ctx.api('GET', '/backups')
+      return {
+        plans: d.plans.map((p: any) => ({ id: p.id, name: p.name, enabled: p.enabled, sources: p.sources, targets: p.targets, mode: p.mode, schedule: p.schedule, retention: p.retention, nextRun: p.nextRun, lastRun: p.lastRun ? { started: p.lastRun.started, state: p.lastRun.state, message: p.lastRun.message } : null })),
+        targets: d.targets.map((t: any) => ({ id: t.id, name: t.name, type: t.type, lastTest: t.state.lastTest, lastCheck: t.state.lastCheck, usageBytes: t.state.usage?.bytes ?? null, recoveryKitStored: t.auto || !!t.state.kitConfirmedAt })),
+        safety: d.safety, warnings: d.warnings.map((w: any) => w.message), latest: d.latest, running: d.queue
+      }
+    }
+  },
+  {
+    name: 'list_backup_runs', perm: 'backups.read', title: 'Backup history', description: 'Recent backup and restore runs: what, where, why, state, size and errors.',
+    input: obj({ plan: { type: 'string', maxLength: 40, description: 'Only this plan (id)' }, source: { type: 'string', maxLength: 120, description: 'Only this source, e.g. "server:main"' }, limit: { type: 'integer', minimum: 1, maximum: 200 } }), readOnly: true, idempotent: true,
+    run: async (a, ctx) => (await ctx.api('GET', '/backups/runs', undefined, { plan: a.plan, source: a.source, limit: a.limit || 30 })).map((r: any) => ({ id: r.id, kind: r.kind, plan: r.plan, target: r.target, source: r.source, reason: r.reason, state: r.state, started: r.started, finished: r.finished, bytesTotal: r.bytes_total, bytesAdded: r.bytes_added, message: r.message }))
+  },
+  {
+    name: 'run_backup', perm: 'backups.run', title: 'Back up now', description: 'Runs a backup plan now – all of its sources, or only the ones given (they must belong to the plan).',
+    input: obj({ plan: { type: 'string', maxLength: 40, description: 'Plan id (list_backups)' }, sources: { type: 'array', items: { type: 'string', maxLength: 120 }, maxItems: 50, description: 'Only these sources of the plan, e.g. ["server:main"]' } }, ['plan']),
+    run: async (a, ctx) => {
+      const p = getConfig().backups.plans.find(x => x.id === a.plan)
+      if (!p) throw new McpToolError(`unknown backup plan ${String(a.plan)}`)
+      ctx.allow(targetAllowed(ctx.grant.targets, p.id, p.name), `plan ${p.id} (${JSON.stringify(p.name)})`)
+      return ctx.job(await ctx.api('POST', `/backups/plans/${enc(p.id)}/run`, Array.isArray(a.sources) && a.sources.length ? { sources: a.sources } : {}))
+    }
+  },
+
   // ---- LuckPerms
   {
     name: 'get_permission_groups', perm: 'lp.read', title: 'LuckPerms groups and tracks', description: 'Groups (weight, prefix, parents) and tracks of LuckPerms on the network.',
@@ -715,7 +744,7 @@ function noRemoteFiles (s: ServerEntry): void {
 }
 
 /** Permissions whose tools start background jobs (get_job is offered with them). */
-export const JOB_PERMS = new Set(['server.start', 'server.stop', 'server.restart', 'cloud.launch', 'automation.run'])
+export const JOB_PERMS = new Set(['server.start', 'server.stop', 'server.restart', 'cloud.launch', 'automation.run', 'backups.run'])
 
 export function toolAvailable (t: McpTool, token: McpToken): boolean {
   if (t.perm === '@always') return true

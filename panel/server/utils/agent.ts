@@ -275,3 +275,75 @@ export function agentCleanup (): { removed: string[] } {
   }
   return { removed }
 }
+
+// ---------------------------------------------------------------- backups (docs/backups.md)
+
+/** The target of one run: an rclone section the panel sends along – written for this run only, removed afterwards. */
+function runRcloneConfig (section: unknown): string | null {
+  if (section === null || section === undefined) return null
+  if (typeof section !== 'string' || section.length > 64 * 1024 || !/^\[t_[a-z][a-z0-9-]{0,23}\]\n/.test(section)) bad('rclone: invalid target')
+  const f = join(SECRETS_DIR, `backup-run-${Date.now()}-${randomBytes(4).toString('hex')}.conf`)
+  writeSecret(f, section as string)
+  return f
+}
+
+/** Leftovers of runs the agent did not finish (it was restarted). */
+export function agentCleanBackupSecrets (): void {
+  if (!existsSync(SECRETS_DIR)) return
+  for (const f of readdirSync(SECRETS_DIR)) if (/^backup-run-\d{13}-[0-9a-f]{8}\.conf$/.test(f)) rmSync(join(SECRETS_DIR, f), { force: true })
+}
+
+function backupTargetString (v: unknown, what: string, prefix: RegExp): string {
+  if (typeof v !== 'string' || !prefix.test(v) || v.length > 1000 || /[\0\r\n]/.test(v) || v.split('/').includes('..')) bad(`${what}: invalid`)
+  return v as string
+}
+
+/** A backup of one service of this node, straight to the target (the panel paused saving if the server runs). */
+export async function agentBackupRun (b: { service?: string; work?: BackupWork; rclone?: string | null }, job: Job): Promise<BackupResult> {
+  const s = getServer(String(b.service))
+  const w = b.work
+  if (!w || typeof w !== 'object') bad('work')
+  if (w.stdin) bad('no commands from the panel')
+  if (w.base !== s.dir) bad(`base must be the folder of ${s.id}`)
+  if (w.mode !== 'incremental' && w.mode !== 'archive') bad('mode')
+  if (w.compression !== 'gzip' && w.compression !== 'zstd') bad('compression')
+  const work: BackupWork = {
+    mode: w.mode, compression: w.compression, base: s.dir,
+    include: validateGlobList(w.include, 'include'), exclude: validateGlobList(w.exclude, 'exclude', 100),
+    tags: (Array.isArray(w.tags) ? w.tags : []).map(t => String(t)).filter(t => /^[^,\s]{1,600}$/.test(t)).slice(0, 10),
+    rcloneConfig: null,
+    ...(w.mode === 'incremental'
+      ? { repository: backupTargetString(w.repository, 'repository', /^rclone:t_[a-z][a-z0-9-]{0,23}:/), password: String(w.password || '') }
+      : { archive: backupTargetString(w.archive, 'archive', /^t_[a-z][a-z0-9-]{0,23}:/) })
+  }
+  if (work.mode === 'incremental' && work.password!.length < 8) bad('password')
+  const conf = runRcloneConfig(b.rclone)
+  try {
+    return await performBackup({ ...work, rcloneConfig: conf }, job)
+  } finally {
+    if (conf) rmSync(conf, { force: true })
+  }
+}
+
+/** A restore into a (stopped) service of this node, straight from the target. */
+export async function agentBackupRestore (b: { service?: string; work?: RestoreWork; rclone?: string | null; keepOld?: boolean }, job: Job): Promise<{ replaced: string[]; missing: string[] }> {
+  const s = getServer(String(b.service))
+  if (javaPid(s.dir)) throw createError({ statusCode: 409, statusMessage: `stop ${s.id} first` })
+  const w = b.work
+  if (!w || typeof w !== 'object' || (w.kind !== 'restic' && w.kind !== 'archive')) bad('work')
+  const paths = normalizeRestorePaths(w.paths)
+  const conf = runRcloneConfig(b.rclone)
+  cleanRestoreStaging(s.dir)
+  const staging = restoreStagingDir(s.dir)
+  try {
+    const work: RestoreWork = w.kind === 'restic'
+      ? { kind: 'restic', repository: backupTargetString(w.repository, 'repository', /^rclone:t_[a-z][a-z0-9-]{0,23}:/), password: String(w.password || ''), snapshot: String(w.snapshot || '').replace(/[^0-9a-f]/g, ''), base: backupTargetString(w.base, 'base', /^\//), paths, included: Array.isArray(w.included) ? normalizeRestorePaths(w.included) : null, staging, rcloneConfig: conf }
+      : { kind: 'archive', archive: backupTargetString(w.archive, 'archive', /^t_[a-z][a-z0-9-]{0,23}:/), paths, staging, rcloneConfig: conf }
+    const included = await restoreToStaging(work, job)
+    const keep = b.keepOld ? join(ARCHIVE_DIR, 'restore-replaced', `${s.id}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`) : undefined
+    return swapRestored(s.dir, staging, paths, included, job, { keepOldIn: keep })
+  } finally {
+    rmSync(staging, { recursive: true, force: true })
+    if (conf) rmSync(conf, { force: true })
+  }
+}

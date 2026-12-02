@@ -63,7 +63,7 @@ function kv (text: string): Record<string, string> {
 const DETECT = `
 echo "uid=$(id -u)"; echo "user=$(id -un)"; echo "home=$HOME"; echo "arch=$(uname -m)"
 echo "os=$( . /etc/os-release 2>/dev/null; echo "\${ID:-unknown} \${VERSION_ID:-}")"
-for c in tmux rsync curl tar gzip systemctl loginctl sudo; do if command -v $c >/dev/null 2>&1; then echo "has_$c=1"; else echo "has_$c=0"; fi; done
+for c in tmux rsync curl tar gzip bzip2 zstd systemctl loginctl sudo; do if command -v $c >/dev/null 2>&1; then echo "has_$c=1"; else echo "has_$c=0"; fi; done
 if command -v apt-get >/dev/null 2>&1; then echo pm=apt; elif command -v dnf >/dev/null 2>&1; then echo pm=dnf; elif command -v yum >/dev/null 2>&1; then echo pm=yum; elif command -v pacman >/dev/null 2>&1; then echo pm=pacman; elif command -v zypper >/dev/null 2>&1; then echo pm=zypper; else echo pm=none; fi
 if command -v java >/dev/null 2>&1; then java -version 2>&1 | sed -n 's/.*version "\\([0-9][0-9]*\\).*/java=\\1/p' | head -1; echo "java_path=$(command -v java)"; fi
 if command -v node >/dev/null 2>&1; then echo "node=$(node -v)"; echo "node_path=$(command -v node)"; fi
@@ -130,6 +130,10 @@ export async function installNode (id: string, job: Job): Promise<void> {
   // 2. packages, user, linger (root or sudo)
   const missing = ['tmux', 'rsync', 'curl', 'tar', 'gzip'].filter(c => login[`has_${c}`] !== '1')
   if (missing.length && !root && !sudo) throw new Error(`missing on the node: ${missing.join(', ')} – install them (or log in as root / a user with passwordless sudo)`)
+  // backups need bzip2 (to unpack restic) and zstd (zstd archives) – installed when we may, else only a warning
+  const optional = ['bzip2', 'zstd'].filter(c => login[`has_${c}`] !== '1')
+  if (optional.length && (root || sudo)) missing.push(...optional)
+  else if (optional.length) step(job, `note: ${optional.join(', ')} missing on the node – backups of its services need ${optional.join(' and ')}`)
   {
     const pkgs = [...missing, 'ca-certificates']
     const script = [

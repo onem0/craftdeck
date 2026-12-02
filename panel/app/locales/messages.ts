@@ -10,7 +10,7 @@ const en = {
     restartRequired: 'Restart needed for the change to take effect', players: 'Players', version: 'Version', unknown: 'unknown', enabled: 'enabled', disabled: 'disabled',
     open: 'open', closed: 'closed', raw: 'Raw', form: 'Form', back: 'Back', next: 'Next', create: 'Create', server: 'Server', all: 'All'
   },
-  nav: { dashboard: 'Dashboard', cloud: 'Cloud', servers: 'Servers', modules: 'Modules', automation: 'Automation', mcp: 'MCP', audit: 'Audit log', settings: 'Settings', updates: 'Updates', proxy: 'Proxy', permissions: 'Permissions', logout: 'Log out' },
+  nav: { dashboard: 'Dashboard', cloud: 'Cloud', servers: 'Servers', modules: 'Modules', automation: 'Automation', mcp: 'MCP', audit: 'Audit log', settings: 'Settings', updates: 'Updates', proxy: 'Proxy', permissions: 'Permissions', backups: 'Backups', logout: 'Log out' },
   login: { title: 'Log in', password: 'Password', submit: 'Log in', wrong: 'Wrong password' },
   dashboard: {
     services: 'Services running',
@@ -19,7 +19,7 @@ const en = {
     network: 'Network'
   },
   server: {
-    tabs: { overview: 'Overview', console: 'Console', players: 'Players', properties: 'server.properties', files: 'Files', jvm: 'JVM & CPU', plugins: 'Plugins', mods: 'Mods', worlds: 'Worlds', updates: 'Updates', logs: 'Logs' },
+    tabs: { overview: 'Overview', console: 'Console', players: 'Players', properties: 'server.properties', files: 'Files', jvm: 'JVM & CPU', plugins: 'Plugins', mods: 'Mods', worlds: 'Worlds', updates: 'Updates', backups: 'Backups', logs: 'Logs' },
     software: 'Software',
     status: 'Status', pid: 'PID', tmux: 'tmux session', port: 'Port', dir: 'Directory', autostart: 'Autostart after a reboot', autostartHint: 'Starts the server once after every boot (default: off).',
     stopWarning: 'Warning time when players are online (seconds)', displayName: 'Display name', warnTitle: 'Players online', warnText: '{n} player(s) online. They are warned and disconnected after {s} s (on a restart they are sent to the lobby).',
@@ -94,7 +94,7 @@ const en = {
     saved: 'Saved – the services apply it now', runsOn: 'Runs on', offline: 'not connected', fields: 'settings', jsonInvalid: 'Invalid JSON', oneLine: 'one entry per line',
     providers: 'Provided by', refused: '{p} also offers this module but is not a provider – its registration was refused. Allow it only if you trust the plugins of that task.', allow: 'Allow'
   },
-  auto: { title: 'Automation', new: 'New rule', trigger: 'Trigger', at: 'Date/time', cron: 'Recurring (cron)', actions: 'Actions', addAction: 'Add action', nextRun: 'Next run', lastRun: 'Last run', result: 'Result', runNow: 'Run now', catchUp: 'Catch up a missed run (panel was off)', missed: 'missed on {d}', enable: 'Enable', disable: 'Disable', deleteConfirm: 'Delete rule "{name}"?', types: { command: 'Console command', broadcast: 'Message to everyone', restart: 'Restart (with warning)', start: 'Start', stop: 'Stop', module: 'Module action' }, warnSeconds: 'Warning (s)', message: 'Message', module: 'Module', moduleAction: 'Action' },
+  auto: { title: 'Automation', new: 'New rule', trigger: 'Trigger', at: 'Date/time', cron: 'Recurring (cron)', actions: 'Actions', addAction: 'Add action', nextRun: 'Next run', lastRun: 'Last run', result: 'Result', runNow: 'Run now', catchUp: 'Catch up a missed run (panel was off)', missed: 'missed on {d}', enable: 'Enable', disable: 'Disable', deleteConfirm: 'Delete rule "{name}"?', types: { command: 'Console command', broadcast: 'Message to everyone', restart: 'Restart (with warning)', start: 'Start', stop: 'Stop', module: 'Module action', backup: 'Backup plan' }, warnSeconds: 'Warning (s)', message: 'Message', module: 'Module', moduleAction: 'Action', plan: 'Plan', allSources: 'all sources of the plan' },
   selfUpdate: {
     title: 'Updates', checkNow: 'Check now', installed: 'Installed', version: 'Version', channel: 'Channel', lastCheck: 'Last check', never: 'never', service: 'Service',
     available: 'Update available: {v}', upToDate: 'craftdeck is up to date', nothing: 'No update on this channel.', off: 'Updates are switched off.',
@@ -229,6 +229,70 @@ const en = {
       problem: { nothing: 'Tick at least one entry – or the first box for everything.', where: 'Tick at least one place – or "everywhere".' },
       blocked: 'Complete the list of: {p}'
     }
+  },
+  backups: {
+    title: 'Backups', newPlan: 'New plan', newTarget: 'New target', importKit: 'Import recovery kit', refresh: 'Refresh',
+    tabs: { overview: 'Overview', plans: 'Plans', targets: 'Targets', safety: 'Safety backups', runs: 'History' },
+    empty: 'No backups yet. 1. add a target (where backups go), 2. create a plan (what, when, how long).',
+    noTargets: 'No target yet – a local folder, S3, a Samba share, SFTP, WebDAV/Nextcloud or a cloud drive.',
+    noPlans: 'No plan yet.', queue: 'Running: {what} ({n} waiting)',
+    latest: 'Latest backups', source: 'Source', last: 'Last backup', count: 'Backups', restoreFrom: 'Restore …', none: 'none yet',
+    runNow: 'Back up now', running: 'Backup running …', edit: 'Edit', delete: 'Delete', enabled: 'Active', paused: 'Paused',
+    nextRun: 'Next', lastRun: 'Last', manual: 'only by hand / automation', schedule: 'Schedule', to: 'to',
+    deletePlanConfirm: 'Delete plan "{name}"? Its backups stay at the targets.',
+    deleteTargetConfirm: 'Remove target "{name}" from craftdeck? The backups stay where they are; its key is kept in the archive folder.',
+    runs: { when: 'When', what: 'What', where: 'Target', why: 'Reason', state: 'State', size: 'Size', added: 'new', files: 'files', kinds: { backup: 'Backup', restore: 'Restore' } },
+    states: { running: 'running', done: 'done', failed: 'failed', skipped: 'skipped' },
+    reasons: { schedule: 'schedule', manual: 'by hand', automation: 'automation', seed: 'first safety backup' },
+    sources: { servers: 'Servers', templates: 'Templates', allTemplates: 'All templates', craftdeck: 'craftdeck itself', craftdeckHint: 'config.json, database (modules, automation, audit log), secrets, node keys – to rebuild this machine', luckperms: 'LuckPerms database', luckpermsHint: 'a dump of all groups and permissions', dynamic: 'dynamic services are rebuilt from templates on every start – back up their templates instead' },
+    plan: {
+      name: 'Name', sources: 'What to back up', what: 'Which files (servers and templates)', targets: 'Where to (1–3 targets)',
+      mode: 'How', incremental: 'Incremental', incrementalHint: 'The first backup copies everything, later ones only what changed – yet every backup can be restored on its own and deleted independently. Encrypted, deduplicated across all servers (restic).',
+      archive: 'Complete archive', archiveHint: 'A full .tar.gz (or .tar.zst) every time – opens with any archive tool, without craftdeck. Needs more space. Not encrypted.',
+      archiveSecrets: 'Archives are not encrypted – "craftdeck itself" contains secrets (tokens, keys). Prefer incremental for it, or a target you trust.',
+      compression: 'Compression', gzip: 'gzip (opens everywhere)', zstd: 'zstd (faster, smaller)',
+      presets: { all: 'Everything', worlds: 'Worlds only', play: 'Worlds, plugins and configs', configs: 'Configs only', custom: 'Custom' },
+      include: 'Include (one per line)', includeHint: 'Relative paths or globs (* ** ?); @worlds, @plugins, @configs. Empty = everything.',
+      exclude: 'Leave out (one per line)', excludeHint: 'Globs relative to the server folder. The defaults leave out logs, caches and files a server rebuilds itself.', resetExcludes: 'Defaults',
+      schedule: 'When', schedules: { manual: 'Only by hand (or an automation rule)', hourly: 'Every hour', six: 'Every 6 hours', daily: 'Every day at', weekly: 'Every week on', cron: 'Custom (cron)' },
+      at: 'at', weekday: 'Day', cronHint: 'minute hour day month weekday, e.g. 0 3 * * *',
+      retention: 'How long (GFS: grandfather – father – son)', retentionHint: 'Keeps the newest backup of each of the last N hours/days/weeks/months/years, plus the last N backups. A backup can count for several rules. 0 = rule off; all 0 = keep everything.',
+      keep: { last: 'Last', hourly: 'Hours', daily: 'Days', weekly: 'Weeks', monthly: 'Months', yearly: 'Years' },
+      gfsPreset: '7 days · 4 weeks · 12 months · 3 years', keepsAbout: 'keeps about {n} backups, the oldest from {d}', keepsAll: 'keeps every backup',
+      consistency: 'Running servers', save: 'Pause saving while files are read (save-off / save-all) – players notice nothing', stop: 'Stop, back up, start again (safest, server offline meanwhile)',
+      enabled: 'Plan active', sourcesRequired: 'Choose at least one source', targetsRequired: 'Choose one to three targets'
+    },
+    target: {
+      type: 'Kind', name: 'Name', path: 'Path', test: 'Test', tested: 'Test: {m}', check: 'Check', checkData: 'Check + read 5 %', checked: 'Check: {m}',
+      usage: 'Used', kit: 'Recovery kit', kitHint: 'Settings, credentials and the key of this target. Without the key the incremental backups cannot be read – keep the kit somewhere else (password manager, USB stick).',
+      kitMissing: 'Recovery kit not stored yet', kitConfirm: 'I stored it safely', kitOk: 'Kit stored', download: 'Download',
+      secretSet: 'stored – leave empty to keep', existingKey: 'Key of an existing repository (only if there are craftdeck backups at this place already)',
+      direct: 'Nodes write to it directly', viaPanel: 'Services on nodes are copied to the panel first',
+      hostKey: 'SSH host key', resetHostKey: 'Forget host key', auto: 'created by craftdeck',
+      oauth: 'Sign in', oauthStart: 'Sign in with {p}', oauthStep1: '1. Open this page and sign in:', oauthStep2: '2. Your browser is then sent to an address starting with http://127.0.0.1:53682/ – it may not load. Copy the whole address from the address bar and paste it here:',
+      oauthFinish: 'Finish sign-in', oauthDone: 'Signed in', oauthAgain: 'Sign in again', creating: 'Testing the target and preparing it …',
+      importHint: 'Choose a recovery kit file (craftdeck-recovery-kit-….json).'
+    },
+    safety: {
+      title: 'Safety backups before risky actions', hint: 'Before an update, a plugin installation or a restore, craftdeck backs up the server first (incremental, only what changed). If that fails, the action does not run.',
+      enabled: 'Safety backups on', target: 'Target', keepLast: 'Keep the last', minInterval: 'Not again within (minutes)',
+      on: { restore: 'Before a restore', serverUpdate: 'Before a server software update', pluginUpdate: 'Before a plugin update', pluginInstall: 'Before installing a plugin (Modrinth)', worldChange: 'Before switching or creating a world' },
+      seed: 'Make a first safety backup of every server now', seedHint: 'The first one copies everything (large worlds take a while); afterwards safety backups are quick.'
+    },
+    restore: {
+      title: 'Restore {s}', choose: 'Backup', target: 'Target', time: 'Time', kind: 'Kind', incremental: 'incremental', archive: 'archive', safety: 'safety backup',
+      what: 'What to restore', all: 'Everything in this backup', selected: '{n} selected', browse: 'Choose folders and files', archiveWhole: 'An archive is restored as a whole, or only the paths you type here (one per line):',
+      replaces: 'Each chosen folder replaces the current one completely; files that are not in this backup stay as they are (logs, libraries …).',
+      stopFirst: 'The server is stopped first (players are warned) and started again afterwards.', start: 'Start the server afterwards', safetyFirst: 'Back up the current state first (safety backup)',
+      warn: 'Warning time (s)', confirm: 'Restore', confirmText: 'Restore {s} from {d}? The current files are replaced.', download: 'Download', downloadSel: 'Download selection',
+      craftdeckHint: 'The network data (config, database, secrets) is applied on a restart of the panel – Minecraft servers keep running. The current files are kept in the archive folder.',
+      luckpermsHint: 'Replaces all LuckPerms data of the network with the dump.', noBackups: 'No backups of this source yet.', log: 'Progress'
+    },
+    server: {
+      plans: 'Plans with this server', noPlan: 'No backup plan covers this server yet.', createPlan: 'Create a plan for it', backups: 'Backups of this server',
+      safetyTag: 'safety', runPlan: 'Back up now with "{p}"', dynamic: 'A dynamic service is rebuilt from its templates on every start – back up the templates (Backups → new plan → Templates).'
+    },
+    warnings: 'Needs attention'
   },
   audit: { title: 'Audit log', when: 'Time', who: 'Who', action: 'Action', target: 'Target', more: 'Load older', search: 'Search …' },
   settings: { title: 'Settings', detected: 'Detected', password: 'Password (optional)', passwordOn: 'Password protection enabled', passwordOff: 'No password – access only from LAN/Tailscale (allowlist).', setPassword: 'Set password', newPassword: 'New password (at least 8 characters)', disablePassword: 'Remove password', access: 'Access', port: 'Port', bind: 'Bind (IPs or interfaces)', resolved: 'Current', allowlist: 'IP allowlist (CIDR)', hosts: 'Allowed host names', restartPanel: 'Restart panel', restartHint: 'Bind/port/allowlist apply after a panel restart. Minecraft servers keep running.', token: 'API token (CLI)', tokenHint: 'Stored in {file} (mode 600). Creating a new one invalidates the old one.', rotate: 'Create new', language: 'Language', defaultLang: 'Default panel language', timezone: 'Time zone', stopWarning: 'Default warning time (s)', stopMessage: 'Stop announcement', restartMessage: 'Restart announcement', messageHint: '{server} = name, {seconds} = time left', extra: 'Other tmux sessions (priority)', extraHint: 'e.g. a heavy background job with a low weight. Cores empty = all.', session: 'Session', label: 'Label', oom: 'oom_score_adj' }

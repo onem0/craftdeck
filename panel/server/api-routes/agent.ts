@@ -60,4 +60,16 @@ export function registerAgentRoutes (): void {
   })
 
   route('POST', '/agent/cleanup', 'Node agent: remove leftover service and staging folders', () => agentCleanup())
+
+  route('POST', '/agent/backup/run', 'Node agent: back up a service of this node straight to a target (body: service, work, rclone) (job)', async (event) => {
+    const b = await body<{ service?: string; work?: BackupWork; rclone?: string | null }>(event)
+    const s = getServer(String(b.service))
+    return startJob('backup.node', s.id, actorOf(event), job => agentBackupRun(b, job))
+  })
+
+  route('POST', '/agent/backup/restore', 'Node agent: restore a backup into a stopped service of this node (body: service, work, rclone, keepOld) (job)', async (event) => {
+    const b = await body<{ service?: string; work?: RestoreWork; rclone?: string | null; keepOld?: boolean }>(event)
+    const s = getServer(String(b.service))
+    return startJob('backup.node-restore', s.id, actorOf(event), job => agentBackupRestore(b, job))
+  })
 }

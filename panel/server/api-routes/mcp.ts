@@ -32,7 +32,8 @@ export function registerMcpRoutes (): void {
           } catch {}
           return { id: m.id, name: m.name, online: m.online.length > 0, sections, actions, settings: sections.flatMap(s => s.fields.map(f => f.key)) }
         }),
-        rules: listRules().map(r => ({ id: r.id, name: r.name }))
+        rules: listRules().map(r => ({ id: r.id, name: r.name })),
+        plans: getConfig().backups.plans.map(p => ({ id: p.id, name: p.name }))
       }
     }
   })

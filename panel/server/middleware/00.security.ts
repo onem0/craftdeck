@@ -3,7 +3,7 @@ import { getRequestIP } from 'h3'
 
 const PUBLIC_API = new Set(['/api/v1/auth/status', '/api/v1/auth/login', '/api/v1/auth/logout'])
 const CSRF_EXEMPT = [/^\/api\/v1\/auth\/status$/, /^\/api\/v1\/events$/, /^\/api\/v1\/servers\/[\w-]+\/console\/stream$/, /^\/api\/v1\/servers\/[\w-]+\/download$/,
-  /^\/api\/v1\/cloud\/templates\/[\w.-]+\/[\w.-]+\/download$/]
+  /^\/api\/v1\/cloud\/templates\/[\w.-]+\/[\w.-]+\/download$/, /^\/api\/v1\/backups\/download$/]
 
 export default defineEventHandler((event) => {
   // a node agent (remote machine): only the panel, through its SSH tunnel to 127.0.0.1, with the agent token

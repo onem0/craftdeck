@@ -12,6 +12,7 @@ export default defineNitroPlugin(() => {
       useDb()
       getConfig()
       agentToken()
+      agentCleanBackupSecrets()
       const removed = agentCleanup().removed
       if (removed.length) console.log(`[craftdeck] removed leftovers: ${removed.join(', ')}`)
       markStartup(true)
@@ -24,12 +25,14 @@ export default defineNitroPlugin(() => {
   }
   try {
     ensureHome()
+    if (!smoke) applyPendingHomeRestore() // restored network data (Backups → restore of "craftdeck"), before the database opens
     useDb()
     getConfig()
     readToken() // creates the api-token (600) on the first start
     if (!smoke) {
       recordUpdateResult()
       startScheduler()
+      startBackupScheduler()
       startNodeLinks()
       startCloudManager()
       startUpdateTimer()

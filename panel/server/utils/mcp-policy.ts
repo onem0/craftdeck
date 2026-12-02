@@ -7,7 +7,7 @@
 export type McpRisk = 'read' | 'change' | 'high'
 
 /** What the targets of a permission are matched against. */
-export type McpScope = 'servers' | 'tasks' | 'maintenance' | 'modules' | 'actions' | 'rules' | 'lpgroups' | 'destinations'
+export type McpScope = 'servers' | 'tasks' | 'maintenance' | 'modules' | 'actions' | 'rules' | 'lpgroups' | 'destinations' | 'plans'
 
 /**
  * A limit on the arguments of a call:
@@ -59,6 +59,7 @@ export const MCP_GROUPS: { id: string; label: string }[] = [
   { id: 'worlds', label: 'Worlds' },
   { id: 'modules', label: 'Modules (plugins with the SDK)' },
   { id: 'automation', label: 'Automation' },
+  { id: 'backups', label: 'Backups' },
   { id: 'luckperms', label: 'Permissions (LuckPerms)' },
   { id: 'files', label: 'Files' }
 ]
@@ -158,6 +159,8 @@ export const MCP_PERMISSIONS: McpPermissionDef[] = [
   { id: 'automation.read', group: 'automation', label: 'Read rules', description: 'Automation rules with their triggers, actions and last results.', risk: 'read' },
   { id: 'automation.run', group: 'automation', label: 'Run rules', description: 'Run an existing rule now – it does everything its actions say, whatever else this token may do. Limited to targets: rule ids or names.', risk: 'high', scope: 'rules' },
   { id: 'automation.toggle', group: 'automation', label: 'Enable/disable rules', description: 'Switch existing rules on or off. Limited to targets: rule ids or names.', risk: 'change', scope: 'rules' },
+  { id: 'backups.read', group: 'backups', label: 'Read backups', description: 'Backup plans, targets (never their credentials or keys), the history of backups and restores, and which backups exist of each source.', risk: 'read' },
+  { id: 'backups.run', group: 'backups', label: 'Back up now', description: 'Run a backup plan now (all or some of its sources). Restores are not possible through MCP. Limited to targets: plan ids or names.', risk: 'change', scope: 'plans' },
   // LuckPerms
   { id: 'lp.read', group: 'luckperms', label: 'Read groups and players', description: 'LuckPerms groups, tracks and the groups and nodes of a player.', risk: 'read' },
   { id: 'lp.user.group.add', group: 'luckperms', label: 'Add a player to a group', description: 'Give a player a LuckPerms group (optionally temporary or for one server). Limited to targets: group names – without a limit this includes your admin groups.', risk: 'high', scope: 'lpgroups', limits: [CONTEXTS, MAX_DURATION, ...who] },

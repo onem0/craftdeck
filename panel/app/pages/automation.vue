@@ -46,6 +46,7 @@
                 <UInput v-if="a.type === 'command'" v-model="a.command" placeholder="say Hello" class="flex-1 font-mono" />
                 <UInput v-if="a.type === 'broadcast'" v-model="a.message" :placeholder="t('auto.message')" class="flex-1" />
                 <UInput v-if="['restart', 'stop'].includes(a.type)" v-model.number="a.warnSeconds" type="number" :placeholder="t('auto.warnSeconds')" class="w-28" />
+                <USelect v-if="a.type === 'backup'" v-model="a.plan" :items="plans.map((p: any) => ({ label: p.name, value: p.id }))" class="w-56" :placeholder="t('auto.plan')" />
               </div>
               <UButton color="error" variant="ghost" icon="i-lucide-x" @click="form.actions.splice(i, 1)" />
             </div>
@@ -70,9 +71,13 @@ const { t, fmtDate } = useT()
 const { get, post, put, del, waitJob } = useApi()
 const { data, refresh } = useLoad<any>('/automation', 15000)
 const servers = ref<any[]>([])
-onMounted(async () => { servers.value = await get('/servers').catch(() => []) })
+const plans = ref<any[]>([])
+onMounted(async () => {
+  servers.value = await get('/servers').catch(() => [])
+  plans.value = (await get('/backups').catch(() => null))?.plans || []
+})
 const serverIds = computed(() => servers.value.map((s: any) => s.id))
-const actionTypes = computed(() => ['command', 'broadcast', 'restart', 'start', 'stop', 'module'].map(v => ({ label: t(`auto.types.${v}`), value: v })))
+const actionTypes = computed(() => ['command', 'broadcast', 'restart', 'start', 'stop', 'module', 'backup'].map(v => ({ label: t(`auto.types.${v}`), value: v })))
 const open = ref(false)
 const busy = ref(false)
 const form = reactive<any>({ id: null, name: '', enabled: false, catchUp: true, trigger: { type: 'at', at: '', offset: '+3d', cron: '' }, actions: [] })
@@ -80,6 +85,7 @@ const atLocal = ref('')
 function resetAction (a: any) {
   if (a.type === 'module') { a.module ??= data.value?.modules?.[0]?.id; a.paramsText ??= '' }
   if (['command', 'restart', 'start', 'stop'].includes(a.type)) a.server ??= serverIds.value[0]
+  if (a.type === 'backup') a.plan ??= plans.value[0]?.id
 }
 function toLocalInput (iso: string) {
   const d = new Date(iso)
@@ -124,6 +130,7 @@ function describeAction (a: any) {
     case 'module': return `${a.module}: ${a.action}`
     case 'command': return `/${a.command} @${a.server}`
     case 'broadcast': return `"${a.message}"`
+    case 'backup': return `${t('auto.types.backup')}: ${plans.value.find((p: any) => p.id === a.plan)?.name || a.plan}`
     default: return `${a.type} ${a.server}`
   }
 }
