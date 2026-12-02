@@ -129,9 +129,15 @@ craftdeck controls game servers – whoever can use it can run console commands.
 - restic and rclone are downloaded from GitHub / downloads.rclone.org and checked against a SHA-256 fixed in craftdeck;
   they run with an environment of their own (the key only as an environment variable, never on a command line).
 - SFTP targets: the host key is pinned on the first connection (`ssh-keyscan`) and checked on every one after.
-- Services on remote nodes back up directly to S3/SMB/SFTP/WebDAV targets: the agent gets the target's credentials
-  and key for that run only and removes them afterwards (also left-overs after a restart). Local folders and cloud
-  drives are written only by the panel.
+- Services on remote nodes back up directly to S3/SMB/SFTP/WebDAV targets into a repository of their own
+  (`restic-node-<node>`, own key): the agent gets the target's credentials and that key for one run only and removes
+  them afterwards (also left-overs after a restart). A node never gets the key of the panel's repository – it can
+  neither read the panel's backups (`craftdeck` holds the API token and node keys) nor add snapshots the panel would
+  restore. With the target's credentials it can still delete files there and read unencrypted archives: give
+  less-trusted nodes their own target. Local folders and cloud drives are written only by the panel.
+- Archives are signed (HMAC-SHA256, key derived from the writer's repository key) and checked before a restore;
+  changed or foreign archives are refused. A recovery kit is checked on import: only the rclone options craftdeck
+  itself uses for that kind of target are taken over (no command options like `ssh` or `bearer_token_command`).
 - Restores replace only what the backup holds, after a safety backup of the current state (or the replaced files go to
   `archive/restore-replaced/`). Paths of restores are relative and checked to stay inside the server folder.
 - Safety backups before updates, plugin installs and restores are checked in the API itself – the same for panel,

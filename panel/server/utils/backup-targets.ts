@@ -4,9 +4,9 @@
 // cloud drives fresh there) and the key of each target's restic repository in secrets/backup/<id>.key.
 // Without that key the incremental backups of a target cannot be read – the panel offers a recovery kit (target
 // settings, credentials, key) to keep somewhere else.
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, lstatSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 
 export const BACKUP_SECRETS = join(CRAFTDECK_HOME, 'secrets', 'backup')
 export const RCLONE_CONF = join(BACKUP_SECRETS, 'rclone.conf')
@@ -185,6 +185,13 @@ function writeIni (file: string, ini: Ini): void {
 
 export function remoteName (id: string): string { return `t_${id}` }
 
+/** rclone options craftdeck always sets itself for a kind of target (never taken from outside). */
+const RCLONE_FIXED: Partial<Record<BackupTargetType, Record<string, string>>> = {
+  s3: { env_auth: 'false' },
+  drive: { scope: 'drive.file' },
+  sftp: { shell_type: 'none' }
+}
+
 /** The rclone section of a target alone (for a run on a node). */
 export function targetRcloneSection (t: BackupTarget): string | null {
   if (t.type === 'local') return null
@@ -223,12 +230,11 @@ async function writeRemote (t: BackupTarget, secrets: Record<string, string>): P
       } else if (old.has(opt)) m.set(opt, old.get(opt)!)
     } else if (t.options[f.key]) m.set(opt, confValue(f.key, t.options[f.key]!))
   }
-  if (t.type === 's3') { m.set('env_auth', 'false'); if (!m.has('provider')) m.set('provider', 'Other') }
-  if (t.type === 'drive') m.set('scope', 'drive.file')
+  if (t.type === 's3' && !m.has('provider')) m.set('provider', 'Other')
+  for (const [k, v] of Object.entries(RCLONE_FIXED[t.type] || {})) m.set(k, v)
   if (t.type === 'sftp') {
     const kh = join(BACKUP_SECRETS, `${t.id}.known_hosts`)
     if (existsSync(kh)) m.set('known_hosts_file', kh)
-    m.set('shell_type', 'none')
   }
   for (const f of def.fields) if (f.required && f.secret && !m.has(f.rclone || f.key)) throw createError({ statusCode: 400, statusMessage: `${f.label} required` })
   ini.set(remoteName(t.id), m)
@@ -246,9 +252,14 @@ function joinRemote (...parts: string[]): string {
   return parts.filter(Boolean).join('/').replace(/\/{2,}/g, '/')
 }
 
-/** The restic repository of a target. */
-export function targetRepoUrl (t: BackupTarget): string {
-  return t.type === 'local' ? join(t.path, 'restic') : `rclone:${remoteName(t.id)}:${joinRemote(t.path, 'restic')}`
+/**
+ * The restic repository of a target. Services of a remote node that write to a target themselves get a repository
+ * of their own there (restic-node-<node>, own key): a node never holds the key of the panel's repository, which also
+ * holds the panel's own data (secrets, API token, node keys).
+ */
+export function targetRepoUrl (t: BackupTarget, node: string | null = null): string {
+  const sub = node ? `restic-node-${node}` : 'restic'
+  return t.type === 'local' ? join(t.path, sub) : `rclone:${remoteName(t.id)}:${joinRemote(t.path, sub)}`
 }
 
 /** Root of the archives of a target (rclone path or absolute folder). */
@@ -260,24 +271,65 @@ export function targetRoot (t: BackupTarget): string {
   return t.type === 'local' ? t.path : `${remoteName(t.id)}:${t.path}`
 }
 
-/** Key file of the restic repository of a target. */
-export function targetKeyFile (id: string): string { return join(BACKUP_SECRETS, `${id}.key`) }
+/** Key file of the restic repository of a target (or of a node's repository there). */
+export function targetKeyFile (id: string, node: string | null = null): string { return join(BACKUP_SECRETS, node ? `${id}.node-${node}.key` : `${id}.key`) }
 
-export function targetKey (id: string): string {
-  const f = targetKeyFile(id)
-  if (!existsSync(f)) throw new Error(`the key of target ${id} is missing (${f}) – import its recovery kit`)
+export function targetKey (id: string, node: string | null = null): string {
+  const f = targetKeyFile(id, node)
+  if (!existsSync(f)) throw new Error(`the key of target ${id}${node ? ` for node ${node}` : ''} is missing (${f}) – import its recovery kit`)
   return readFileSync(f, 'utf8').trim()
 }
 
-function writeKey (id: string, key: string): void {
+function writeKey (id: string, key: string, node: string | null = null): void {
   ensureSecretsDir()
   if (!/^[\x21-\x7e]{8,200}$/.test(key)) throw createError({ statusCode: 400, statusMessage: 'key: 8–200 printable characters without spaces' })
-  writeFileSync(targetKeyFile(id) + '.tmp', key + '\n', { mode: 0o600 })
-  renameSync(targetKeyFile(id) + '.tmp', targetKeyFile(id))
+  const f = targetKeyFile(id, node)
+  writeFileSync(f + '.tmp', key + '\n', { mode: 0o600 })
+  renameSync(f + '.tmp', f)
 }
 
-export function targetResticRepo (t: BackupTarget): ResticRepo {
-  return { repository: targetRepoUrl(t), password: targetKey(t.id), rcloneConfig: t.type === 'local' ? null : RCLONE_CONF }
+export function targetResticRepo (t: BackupTarget, node: string | null = null): ResticRepo {
+  return { repository: targetRepoUrl(t, node), password: targetKey(t.id, node), rcloneConfig: t.type === 'local' ? null : RCLONE_CONF }
+}
+
+/** Nodes that have a repository of their own at a target (by their key files). */
+export function targetNodeRepos (id: string): string[] {
+  if (!existsSync(BACKUP_SECRETS)) return []
+  const out: string[] = []
+  for (const f of readdirSync(BACKUP_SECRETS)) {
+    const m = /^(.+)\.node-([a-z][a-z0-9-]{0,23})\.key$/.exec(f)
+    if (m && m[1] === id) out.push(m[2]!)
+  }
+  return out.sort()
+}
+
+/**
+ * Key for the signatures of archives (HMAC-SHA256 of the whole file, in <archive>.sig): from the repository key of
+ * whoever writes the archive – the panel, or a node into its own part. A restore checks it, so an archive put there by
+ * someone else (e.g. a node with the target's credentials) is never unpacked into the panel's servers.
+ */
+export function archiveSigKey (id: string, node: string | null = null): string {
+  return createHash('sha256').update('craftdeck-archive-signature\0' + targetKey(id, node)).digest('hex')
+}
+
+/** The repository (and key) of a node at a target: created on first use. */
+export async function ensureNodeRepo (t: BackupTarget, node: string, job: Job | null): Promise<void> {
+  const st = targetState(t.id)
+  if (st.nodeRepos?.includes(node) && existsSync(targetKeyFile(t.id, node))) return
+  const hadKey = existsSync(targetKeyFile(t.id, node))
+  if (!hadKey) writeKey(t.id, randomBytes(32).toString('base64url'), node)
+  const repo = targetResticRepo(t, node)
+  const c = await restic(repo, ['cat', 'config'], { timeoutMs: 120_000 })
+  if (c.code === 12) {
+    if (!hadKey) rmSync(targetKeyFile(t.id, node), { force: true })
+    throw new Error(`${t.name}: the repository of node ${node} there has another key – import the target's recovery kit`)
+  }
+  if (c.code === 10) {
+    const i = await restic(repo, ['init', '--repository-version', '2'], { timeoutMs: 300_000 })
+    if (i.code !== 0) throw resticError(i, `${t.name}: creating the repository of node ${node}`)
+    if (job) jobLog(job, `${t.name}: repository of node ${node} created (own key – the node never gets the panel's key)`)
+  } else if (c.code !== 0) throw resticError(c, t.name)
+  setTargetState(t.id, { nodeRepos: [...new Set([...(targetState(t.id).nodeRepos || []), node])] })
 }
 
 /** rclone.conf to use with a target (null for local folders). */
@@ -287,6 +339,7 @@ export function targetRcloneConfig (t: BackupTarget): string | null { return t.t
 
 export interface TargetState {
   initialized?: boolean
+  nodeRepos?: string[] // nodes with a repository of their own at this target
   kitConfirmedAt?: string | null
   lastTest?: { ok: boolean; at: string; message: string } | null
   lastPrune?: string | null
@@ -395,10 +448,12 @@ export function deleteTarget (id: string): void {
   if (plans.length) throw createError({ statusCode: 409, statusMessage: `used by plan(s): ${plans.join(', ')}` })
   if (c.safety.target === id && c.safety.enabled && !t.auto) throw createError({ statusCode: 409, statusMessage: 'the safety backups use this target – choose another one first' })
   removeRemote(id)
-  if (existsSync(targetKeyFile(id))) {
-    const dest = join(ARCHIVE_DIR, 'backup-keys')
-    mkdirSync(dest, { recursive: true, mode: 0o700 })
-    renameSync(targetKeyFile(id), join(dest, `${id}-${new Date().toISOString().replace(/[:.]/g, '-')}.key`))
+  const keepKeys = join(ARCHIVE_DIR, 'backup-keys')
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  for (const node of [null, ...targetNodeRepos(id)]) {
+    if (!existsSync(targetKeyFile(id, node))) continue
+    mkdirSync(keepKeys, { recursive: true, mode: 0o700 })
+    renameSync(targetKeyFile(id, node), join(keepKeys, `${id}${node ? `.node-${node}` : ''}-${stamp}.key`))
   }
   rmSync(join(BACKUP_SECRETS, `${id}.known_hosts`), { force: true })
   updateConfig(cc => { cc.backups.targets = cc.backups.targets.filter(x => x.id !== id) })
@@ -510,6 +565,7 @@ export interface RecoveryKit {
   rclone: string | null // the rclone section with the credentials
   sftpKnownHosts?: string | null
   key: string
+  nodeKeys?: Record<string, string> // repositories of remote nodes at this target (restic-node-<node>)
   howTo: string
 }
 
@@ -524,6 +580,7 @@ export function recoveryKit (id: string): RecoveryKit {
     rclone: targetRcloneSection(t),
     sftpKnownHosts: existsSync(kh) ? readFileSync(kh, 'utf8') : null,
     key: targetKey(id),
+    nodeKeys: Object.fromEntries(targetNodeRepos(id).map(n => [n, targetKey(id, n)])),
     howTo: 'Keep this file somewhere else than the machine (password manager, USB stick). On a new installation: Backups → Targets → Import recovery kit. Without craftdeck: restic -r <repository> with this key as password (repository = <path>/restic of the target, through rclone for remote targets).'
   }
 }
@@ -539,10 +596,18 @@ export async function importRecoveryKit (k: unknown, job: Job | null): Promise<B
   if (def.type !== 'local') {
     const ini = readIni(RCLONE_CONF)
     const parsed = readIniText(String(kit.rclone || ''))
-    const sec = [...parsed.values()][0]
-    if (!sec || sec.get('type') !== def.type) throw createError({ statusCode: 400, statusMessage: 'the kit has no credentials for its target' })
-    for (const [kk, v] of sec) confValue(kk, v)
-    sec.delete('known_hosts_file')
+    const from = [...parsed.values()][0]
+    if (!from || from.get('type') !== def.type) throw createError({ statusCode: 400, statusMessage: 'the kit has no credentials for its target' })
+    // only what craftdeck itself writes for this kind of target: a kit is a file from outside, and rclone has
+    // options that run commands (sftp "ssh", webdav "bearer_token_command" …) or read other files (key_file …)
+    const sec = new Map<string, string>([['type', def.type]])
+    for (const f of def.fields) {
+      const opt = f.rclone === undefined ? f.key : f.rclone
+      if (opt && from.has(opt)) sec.set(opt, confValue(opt, from.get(opt)!))
+    }
+    const dropped = [...from.keys()].filter(k => !sec.has(k) && !['type', ...(RCLONE_FIXED[def.type] ? Object.keys(RCLONE_FIXED[def.type]!) : []), 'known_hosts_file'].includes(k))
+    if (dropped.length) { if (job) jobLog(job, `options of the kit that craftdeck does not use were left out: ${dropped.join(', ')}`) }
+    for (const [k, v] of Object.entries(RCLONE_FIXED[def.type] || {})) sec.set(k, v)
     if (typeof kit.sftpKnownHosts === 'string' && kit.sftpKnownHosts.trim()) {
       ensureSecretsDir()
       writeFileSync(join(BACKUP_SECRETS, `${id}.known_hosts`), kit.sftpKnownHosts, { mode: 0o600 })
@@ -553,17 +618,19 @@ export async function importRecoveryKit (k: unknown, job: Job | null): Promise<B
   }
   const t: BackupTarget = { id, name: oneLine(String(kit.target.name || id), 80), type: def.type, path: cleanPath(def.type, kit.target.path), options: cleanOptions(def, kit.target.options), createdAt: new Date().toISOString() }
   writeKey(id, kit.key)
+  const nodes = Object.entries(kit.nodeKeys && typeof kit.nodeKeys === 'object' ? kit.nodeKeys : {}).filter(([n, k]) => /^[a-z][a-z0-9-]{0,23}$/.test(n) && typeof k === 'string')
+  for (const [n, k] of nodes) writeKey(id, k, n)
   try {
     await testTarget(t, job)
     const r = await restic(targetResticRepo(t), ['cat', 'config'], { timeoutMs: 120_000 })
     if (r.code !== 0) throw resticError(r, t.name)
   } catch (e) {
     removeRemote(id)
-    rmSync(targetKeyFile(id), { force: true })
+    for (const node of [null, ...nodes.map(([n]) => n)]) rmSync(targetKeyFile(id, node), { force: true })
     throw e
   }
   updateConfig(c => { c.backups.targets.push(t) })
-  setTargetState(id, { initialized: true, kitConfirmedAt: new Date().toISOString() })
+  setTargetState(id, { initialized: true, kitConfirmedAt: new Date().toISOString(), nodeRepos: nodes.map(([n]) => n) })
   return t
 }
 

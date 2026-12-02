@@ -33,9 +33,17 @@ SHA-256 fixed in craftdeck (on nodes, unpacking restic needs `bzip2`):
 Classic "full + incremental chains" are deliberately not offered: there the old full backup can never be deleted
 without breaking every backup after it, which does not go together with keeping 7 days, 4 weeks and 12 months.
 
-Layout at a target (below its path): `restic/` – one repository for all incremental backups of this target;
-`archives/<source>/<plan>/<YYYYMMDDTHHMMSSZ>.tar.gz` – the archives (`server_main`, `template_lobby~default`,
-`craftdeck`, `luckperms`).
+Layout at a target (below its path):
+
+- `restic/` – the panel's repository for its incremental backups.
+- `restic-node-<node>/` – a repository of its own for each remote node that writes to this target itself, with its
+  own key.
+- `archives/<source>/<plan>/<YYYYMMDDTHHMMSSZ>.tar.gz` and next to it `….tar.gz.sig` – the archives (`server_main`,
+  `template_lobby~default`, `craftdeck`, `luckperms`).
+
+**Every archive is signed** (HMAC-SHA256 with a key derived from the repository key of whoever wrote it). A restore
+checks the signature before anything is replaced; an archive that was changed, or put there by someone else, is
+refused. Such an archive can still be downloaded and unpacked by hand.
 
 ## Targets
 
@@ -172,10 +180,17 @@ RESTIC_PASSWORD='<key>' restic -r rclone:t_nas:bucket/craftdeck/restic restore <
 
 ## Services on remote nodes
 
-- **S3, SMB, SFTP and WebDAV:** the node writes to the target **directly**. For each run the panel sends the agent the
-  target's rclone section and the repository key through the SSH connection. The agent keeps them in a mode-600 file
-  only while the run lasts, and never stores them. The node must be able to reach the target (a home NAS is not
-  reachable from a VPS – use S3 or SFTP there).
+- **S3, SMB, SFTP and WebDAV:** the node writes to the target **directly**.
+  - For each run the panel sends the agent the target's rclone section and the key of **the node's own repository**
+    (`restic-node-<node>`) through the SSH connection. The agent keeps them in a mode-600 file only while the run
+    lasts and never stores them.
+  - A node never gets the key of the panel's repository, so it cannot read the panel's backups (e.g. `craftdeck` with
+    its secrets). It cannot plant backups the panel would restore either: snapshots of the panel's repository and
+    signatures of the panel's archives need the panel's key.
+  - The node does hold the target's credentials for that run. A compromised node can therefore delete files at the
+    target and read unencrypted archives (e.g. a `craftdeck` archive). Give nodes their own target (own bucket or
+    credentials) if they are less trusted than the panel, and use incremental mode for `craftdeck`.
+  - The node must be able to reach the target (a home NAS is not reachable from a VPS – use S3 or SFTP there).
 - **Local folders and cloud drives:** only the panel writes to them. The service is first copied into a mirror on the
   panel (`backups/mirror/<node>/<service>`, rsync over the node's SSH connection, only what changed), and the panel
   backs up the mirror. Saving is paused only while the copy runs. The mirror needs as much space on the panel machine
@@ -198,7 +213,7 @@ RESTIC_PASSWORD='<key>' restic -r rclone:t_nas:bucket/craftdeck/restic restore <
 |---|---|
 | `tools/restic-*`, `tools/rclone-*` | the programs (downloaded, SHA-256 checked) |
 | `secrets/backup/rclone.conf` | credentials of the targets (mode 600) |
-| `secrets/backup/<target>.key` | repository keys (mode 600); removed targets: `archive/backup-keys/` |
+| `secrets/backup/<target>.key`, `<target>.node-<node>.key` | repository keys of the panel and of nodes (mode 600; all in the recovery kit); removed targets: `archive/backup-keys/` |
 | `backups/safety/` | the local repository of the safety backups |
 | `backups/mirror/` | copies of node services for targets the panel writes |
 | `cache/restic/` | restic's cache (makes listing and backups faster) |

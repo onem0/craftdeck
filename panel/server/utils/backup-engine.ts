@@ -2,10 +2,10 @@
 // craftdeck itself and LuckPerms, a node agent for the services of its machine (it gets the target for this one run).
 // Incremental mode: restic (snapshots in the repository <target>/restic). Archive mode: tar | gzip/zstd straight to
 // the target (rclone rcat), nothing in between on the disk.
-import { cpSync, createReadStream, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, createReadStream, createWriteStream, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
-import { randomBytes } from 'node:crypto'
-import type { Writable } from 'node:stream'
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { PassThrough, type Writable } from 'node:stream'
 
 export interface BackupWork {
   mode: 'incremental' | 'archive'
@@ -20,6 +20,7 @@ export interface BackupWork {
   rcloneConfig: string | null // path of an rclone.conf
   tags: string[]
   time?: string // restic --time (only tests)
+  sigKey?: string // archive mode: HMAC key of the signature written next to the archive (<archive>.sig)
 }
 
 export interface BackupResult { snapshot: string; bytesAdded: number | null; bytesTotal: number | null; files: number | null; time: string; warnings: string[] }
@@ -35,6 +36,8 @@ function scratchFile (prefix: string): string {
 
 /** File inside every archive that lists what it holds. */
 export const MANIFEST = '.craftdeck-backup.json'
+/** Next to every archive: its signature. */
+export const SIG = '.sig'
 
 export function archiveExtension (w: { stdin?: unknown; compression: 'gzip' | 'zstd' }): string {
   return (w.stdin ? '.sql' : '.tar') + (w.compression === 'zstd' ? '.zst' : '.gz')
@@ -112,22 +115,43 @@ async function backupArchive (w: BackupWork, job: Job): Promise<BackupResult> {
     steps.push({ cmd: 'tar', args: ['-c', '-f', '-', '-C', w.base, '--no-recursion', '--null', '-T', listFile, '--no-null', '-C', manifestDir, MANIFEST], okCodes: [1] })
   }
   steps.push(compressStep(w.compression))
+  if (!w.sigKey || !/^[0-9a-f]{64}$/.test(w.sigKey)) throw new Error('archive: no signature key')
   const t0 = Date.now()
+  // the archive passes through here on its way: its signature (HMAC-SHA256) is computed while it is written
+  const mac = createHmac('sha256', Buffer.from(w.sigKey, 'hex'))
+  const pass = new PassThrough()
+  pass.on('data', (c: Buffer) => mac.update(c))
+  // either side failing stops the other (a dead upload must not leave tar waiting forever)
+  const abort = new AbortController()
   try {
+    let sink: Promise<unknown>
     if (local) {
       mkdirSync(dirname(dest), { recursive: true, mode: 0o700 })
-      const res = await backupPipeline(steps, { toFile: dest + '.part' })
-      if (res.codes[0] === 1) warnings.push('some files changed while they were packed')
-      renameSync(dest + '.part', dest)
+      const ws = createWriteStream(dest + '.part', { mode: 0o600 })
+      sink = new Promise<void>((res, rej) => { ws.on('finish', () => res()); ws.on('error', rej) })
+      pass.pipe(ws)
     } else {
-      const bin = await backupTool('rclone')
-      steps.push({ cmd: bin, args: ['rcat', dest], env: toolEnv({ RCLONE_CONFIG: w.rcloneConfig || '/dev/null' }) })
-      const res = await backupPipeline(steps)
-      if (res.codes[0] === 1) warnings.push('some files changed while they were packed')
+      sink = rclone(w.rcloneConfig, ['rcat', dest], { stdin: pass, signal: abort.signal }).then((r) => { if (r.code !== 0) throw rcloneError(r, 'upload') })
+    }
+    const sinkDone = sink.then(() => null, (e: Error) => { abort.abort(); return e })
+    let res: Awaited<ReturnType<typeof backupPipeline>> | null = null
+    let pipeErr: unknown = null
+    try { res = await backupPipeline(steps, { toStream: pass, signal: abort.signal }) } catch (e) { pipeErr = e; abort.abort(); pass.destroy() }
+    const sinkErr = await sinkDone
+    if (sinkErr) throw sinkErr
+    if (pipeErr || !res) throw pipeErr
+    if (res.codes[0] === 1) warnings.push('some files changed while they were packed')
+    const sig = JSON.stringify({ craftdeck: 'archive-signature', version: 1, alg: 'hmac-sha256', mac: mac.digest('hex') }) + '\n'
+    if (local) {
+      renameSync(dest + '.part', dest)
+      writeFileSync(dest + SIG, sig, { mode: 0o600 })
+    } else {
+      const r = await rclone(w.rcloneConfig, ['rcat', dest + SIG], { input: sig })
+      if (r.code !== 0) throw rcloneError(r, 'writing the signature')
     }
   } catch (e) {
     if (local) rmSync(dest + '.part', { force: true })
-    else await rclone(w.rcloneConfig, ['deletefile', dest]).catch(() => {})
+    else { await rclone(w.rcloneConfig, ['deletefile', dest]).catch(() => {}); await rclone(w.rcloneConfig, ['deletefile', dest + SIG]).catch(() => {}) }
     throw e
   } finally {
     if (listFile) rmSync(listFile, { force: true })
@@ -157,6 +181,7 @@ export interface RestoreWork {
   included?: string[] | null // what the backup holds (restic: from the snapshot; archives: their manifest)
   staging: string // an empty folder (created here)
   rcloneConfig: string | null
+  sigKey?: string // archives: the signature must have been made with this key
 }
 
 function checkRel (p: string): string {
@@ -187,17 +212,70 @@ export async function restoreToStaging (w: RestoreWork, job: Job): Promise<strin
   const src = w.archive!
   const compression = /\.zst$/.test(src) ? 'zstd' : 'gzip'
   if (/\.sql\.(gz|zst)$/.test(src)) throw new Error('a database dump cannot be unpacked into a folder')
-  const steps: PipeStep[] = []
-  if (src.startsWith('/')) steps.push({ cmd: 'cat', args: [src] })
-  else steps.push({ cmd: await backupTool('rclone'), args: ['cat', src], env: toolEnv({ RCLONE_CONFIG: w.rcloneConfig || '/dev/null' }) })
-  steps.push(decompressStep(compression))
-  steps.push({ cmd: 'tar', args: ['-x', '--no-same-owner', '-C', w.staging, ...(w.paths.includes('.') ? [] : ['--', MANIFEST, ...w.paths])] })
+  // the signature first: who made this archive?
+  if (!w.sigKey || !/^[0-9a-f]{64}$/.test(w.sigKey)) throw new Error('archive: no signature key')
+  let sigText: string
+  if (src.startsWith('/')) {
+    try { sigText = readFileSync(src + SIG, 'utf8') } catch { throw new Error(`${src.split('/').pop()} has no signature – it was not made by craftdeck here; download it and unpack it by hand if you trust it`) }
+  } else {
+    const r = await rclone(w.rcloneConfig, ['cat', src + SIG], { maxOut: 4096 })
+    if (r.code !== 0) throw new Error(`${src.split('/').pop()} has no signature – it was not made by craftdeck here; download it and unpack it by hand if you trust it`)
+    sigText = r.stdout
+  }
+  let expected = ''
+  try { expected = String(JSON.parse(sigText).mac || '') } catch {}
+  const mac = createHmac('sha256', Buffer.from(w.sigKey, 'hex'))
+  const pass = new PassThrough()
+  pass.on('data', (c: Buffer) => mac.update(c))
+  const abort = new AbortController()
+  const read = src.startsWith('/')
+    ? new Promise<void>((res, rej) => { const rs = createReadStream(src); abort.signal.addEventListener('abort', () => rs.destroy()); rs.on('error', rej); rs.on('end', () => res()); rs.on('close', () => res()); rs.pipe(pass) })
+    : rclone(w.rcloneConfig, ['cat', src], { stdoutTo: pass, signal: abort.signal }).then((r) => { if (r.code !== 0 && !abort.signal.aborted) throw rcloneError(r, 'reading the archive') })
   jobLog(job, `unpacking ${w.paths.includes('.') ? 'everything' : w.paths.join(', ')} from ${src.split('/').pop()} …`)
-  await backupPipeline(steps)
+  const readDone = read.then(() => null, (e: Error) => { abort.abort(); return e })
+  let pipeErr: unknown = null
+  try {
+    await backupPipeline([decompressStep(compression), { cmd: 'tar', args: ['-x', '--no-same-owner', '-C', w.staging, ...(w.paths.includes('.') ? [] : ['--', MANIFEST, ...w.paths])] }], { stdin: pass, signal: abort.signal })
+  } catch (e) { pipeErr = e; abort.abort(); pass.destroy() }
+  const readErr = await readDone
+  if (readErr) throw readErr
+  if (pipeErr) throw pipeErr
+  const got = mac.digest('hex')
+  if (!expected || expected.length !== got.length || !timingSafeEqual(Buffer.from(expected), Buffer.from(got))) {
+    throw new Error(`the signature of ${src.split('/').pop()} does not match – the archive was changed or not made by craftdeck here; nothing was restored`)
+  }
+  jobLog(job, 'signature of the archive checked')
   let included: string[] | null = null
   try { const m = JSON.parse(readFileSync(join(w.staging, MANIFEST), 'utf8')); if (Array.isArray(m.paths)) included = m.paths.map(String) } catch {}
   rmSync(join(w.staging, MANIFEST), { force: true })
   return included
+}
+
+/** Copies an archive into a local file and checks its signature on the way (a dump that is loaded afterwards). */
+export async function fetchVerifiedArchive (src: string, sigKey: string, rcloneConfig: string | null, dest: string): Promise<void> {
+  if (!/^[0-9a-f]{64}$/.test(sigKey)) throw new Error('archive: no signature key')
+  let sigText = ''
+  if (src.startsWith('/')) { try { sigText = readFileSync(src + SIG, 'utf8') } catch {} } else {
+    const r = await rclone(rcloneConfig, ['cat', src + SIG], { maxOut: 4096 })
+    if (r.code === 0) sigText = r.stdout
+  }
+  let expected = ''
+  try { expected = String(JSON.parse(sigText).mac || '') } catch {}
+  if (!expected) throw new Error(`${src.split('/').pop()} has no signature – it was not made by craftdeck here; download it and load it by hand if you trust it`)
+  const mac = createHmac('sha256', Buffer.from(sigKey, 'hex'))
+  const pass = new PassThrough()
+  pass.on('data', (c: Buffer) => mac.update(c))
+  const ws = createWriteStream(dest, { mode: 0o600 })
+  const written = new Promise<void>((res, rej) => { ws.on('finish', () => res()); ws.on('error', rej) })
+  pass.pipe(ws)
+  if (src.startsWith('/')) await new Promise<void>((res, rej) => { const rs = createReadStream(src); rs.on('error', rej); rs.on('end', () => res()); rs.pipe(pass) })
+  else { const r = await rclone(rcloneConfig, ['cat', src], { stdoutTo: pass }); if (r.code !== 0) { pass.destroy(); throw rcloneError(r, 'reading the archive') } }
+  await written
+  const got = mac.digest('hex')
+  if (expected.length !== got.length || !timingSafeEqual(Buffer.from(expected), Buffer.from(got))) {
+    rmSync(dest, { force: true })
+    throw new Error(`the signature of ${src.split('/').pop()} does not match – it was changed or not made by craftdeck here; nothing was loaded`)
+  }
 }
 
 /**

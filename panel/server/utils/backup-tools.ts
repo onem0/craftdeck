@@ -194,7 +194,7 @@ export interface PipeStep { cmd: string; args: string[]; env?: Record<string, st
  * is collected. Rejects with the stderr of the first step that failed; okCodes: exit codes that count as success
  * (e.g. tar 1 = "file changed as we read it").
  */
-export function backupPipeline (steps: PipeStep[], opts: { input?: string | Buffer; toFile?: string; toStream?: Writable; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<{ codes: number[]; stderr: string[]; stdout: string }> {
+export function backupPipeline (steps: PipeStep[], opts: { input?: string | Buffer; stdin?: Readable; toFile?: string; toStream?: Writable; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<{ codes: number[]; stderr: string[]; stdout: string }> {
   return new Promise((resolve, reject) => {
     const procs: ChildProcess[] = []
     const stderr: string[] = steps.map(() => '')
@@ -222,7 +222,7 @@ export function backupPipeline (steps: PipeStep[], opts: { input?: string | Buff
     steps.forEach((s, i) => {
       const first = i === 0
       const last = i === steps.length - 1
-      const p = spawn(s.cmd, s.args, { cwd: s.cwd, env: s.env || toolEnv(), stdio: [first && opts.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] })
+      const p = spawn(s.cmd, s.args, { cwd: s.cwd, env: s.env || toolEnv(), stdio: [first && opts.input === undefined && !opts.stdin ? 'ignore' : 'pipe', 'pipe', 'pipe'] })
       procs.push(p)
       p.stderr!.on('data', (d: Buffer) => { stderr[i] += d.toString('utf8'); if (stderr[i]!.length > 128 * 1024) stderr[i] = stderr[i]!.slice(-64 * 1024) })
       p.on('error', (e) => { failed ||= new Error(`${s.cmd}: ${e.message}`); killAll() })
@@ -234,6 +234,7 @@ export function backupPipeline (steps: PipeStep[], opts: { input?: string | Buff
       })
       p.stdin?.on('error', () => {})
       if (first && opts.input !== undefined) p.stdin!.end(opts.input)
+      if (first && opts.stdin) opts.stdin.pipe(p.stdin!)
       if (!first) procs[i - 1]!.stdout!.pipe(p.stdin!)
       if (last) {
         if (fileStream) { p.stdout!.pipe(fileStream); fileStream.on('close', done); fileStream.on('error', (e) => { failed ||= e; killAll() }) } else if (opts.toStream) p.stdout!.pipe(opts.toStream)

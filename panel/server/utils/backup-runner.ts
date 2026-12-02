@@ -43,6 +43,13 @@ export function sourceLabel (src: string): string {
 
 function targetDirect (t: BackupTarget): boolean { return targetType(t.type).direct }
 
+/** The node whose own repository (and signature key) a source uses at a target – null: the panel's. */
+function repoNode (t: BackupTarget, src: string | null): string | null {
+  if (!src?.startsWith('server:') || !targetDirect(t)) return null
+  const s = getConfig().servers.find(x => x.id === src.slice(7))
+  return s ? remoteNodeOf(s)?.id ?? null : null
+}
+
 // ---------------------------------------------------------------- consistency of running servers
 
 async function serverRunning (s: ServerEntry): Promise<boolean> {
@@ -191,7 +198,9 @@ export interface SourceBackup {
 /** Backs up one source to one target (the caller holds the backup queue). */
 async function backupSourceLocked (b: SourceBackup, job: Job): Promise<BackupResult> {
   const t = b.target
-  if (b.mode === 'incremental' && !targetState(t.id).initialized) await initRepository(t, job)
+  const node = repoNode(t, b.src)
+  if (node) await ensureNodeRepo(t, node, job)
+  else if (!targetState(t.id).initialized) await initRepository(t, job)
   const work = (base: string, extra: Partial<BackupWork> = {}): BackupWork => ({
     mode: b.mode,
     compression: b.compression,
@@ -201,7 +210,9 @@ async function backupSourceLocked (b: SourceBackup, job: Job): Promise<BackupRes
     rcloneConfig: targetRcloneConfig(t),
     tags: ['craftdeck', `src:${b.src}`, ...b.tags, ...(extra.stdin ? [] : [baseTag(base)])],
     time: b.time,
-    ...(b.mode === 'incremental' ? { repository: targetRepoUrl(t), password: targetKey(t.id) } : { archive: `${targetArchiveRoot(t)}/${sourceKey(b.src)}/${b.planDir}/${stamp()}${archiveExtension({ stdin: extra.stdin, compression: b.compression })}` }),
+    ...(b.mode === 'incremental'
+      ? { repository: targetRepoUrl(t, node), password: targetKey(t.id, node) }
+      : { archive: `${targetArchiveRoot(t)}/${sourceKey(b.src)}/${b.planDir}/${stamp()}${archiveExtension({ stdin: extra.stdin, compression: b.compression })}`, sigKey: archiveSigKey(t.id, node) }),
     ...extra
   })
   const kind = b.src.split(':')[0]
@@ -286,7 +297,7 @@ async function runPlanSourceLocked (p: BackupPlan, src: string, t: BackupTarget,
 async function applyRetentionLocked (p: BackupPlan, src: string, t: BackupTarget, job: Job): Promise<void> {
   if (retentionEmpty(p.retention)) return
   if (p.mode === 'incremental') {
-    const r = await restic(targetResticRepo(t), ['forget', '--json', '--retry-lock', '2m', '--tag', `plan:${p.id},src:${src}`, '--group-by', 'host', ...retentionArgs(p.retention)], { env: { TZ: getConfig().panel.timezone } })
+    const r = await restic(targetResticRepo(t, repoNode(t, src)), ['forget', '--json', '--retry-lock', '2m', '--tag', `plan:${p.id},src:${src}`, '--group-by', 'host', ...retentionArgs(p.retention)], { env: { TZ: getConfig().panel.timezone } })
     if (r.code !== 0) throw resticError(r, 'forget')
     let removed = 0
     try { for (const g of JSON.parse(r.stdout) || []) removed += (g.remove || []).length } catch {}
@@ -294,12 +305,15 @@ async function applyRetentionLocked (p: BackupPlan, src: string, t: BackupTarget
     return
   }
   const dir = `${targetArchiveRoot(t)}/${sourceKey(src)}/${p.id}`
-  const files = await listArchiveFiles(t, dir)
+  const files = (await listArchiveFiles(t, dir)).filter(f => !f.name.endsWith(SIG))
   const items = files.map(f => ({ id: f.name, time: stampTime(f.name) || f.modTime })).filter(x => x.time)
   const { remove } = retentionKeep(items, p.retention, getConfig().panel.timezone)
   for (const x of remove) {
-    if (t.type === 'local') rmSync(join(dir, x.id), { force: true })
-    else { const d = await rclone(RCLONE_CONF, ['deletefile', `${dir}/${x.id}`]); if (d.code !== 0) throw rcloneError(d, `deleting ${x.id}`) }
+    if (t.type === 'local') { rmSync(join(dir, x.id), { force: true }); rmSync(join(dir, x.id + SIG), { force: true }) } else {
+      const d = await rclone(RCLONE_CONF, ['deletefile', `${dir}/${x.id}`])
+      if (d.code !== 0) throw rcloneError(d, `deleting ${x.id}`)
+      await rclone(RCLONE_CONF, ['deletefile', `${dir}/${x.id}${SIG}`]).catch(() => {})
+    }
   }
   if (remove.length) jobLog(job, `retention: ${remove.length} older archive(s) of ${sourceLabel(src)} removed`)
 }
@@ -329,11 +343,13 @@ async function listArchiveFiles (t: BackupTarget, dir: string): Promise<{ name: 
 /** prune at most once a day, check at most once a week (restic repositories of the target). */
 export async function maintainTargetLocked (t: BackupTarget, job: Job): Promise<void> {
   const st = targetState(t.id)
-  if (st.initialized) {
+  if (st.initialized || targetNodeRepos(t.id).length) {
     if (!st.lastPrune || Date.now() - Date.parse(st.lastPrune) > 24 * 3600_000) {
-      jobLog(job, `${t.name}: removing data no snapshot needs any more (prune) …`)
-      const r = await restic(targetResticRepo(t), ['prune', '--retry-lock', '2m'])
-      if (r.code !== 0) throw resticError(r, 'prune')
+      for (const node of targetRepos(t)) {
+        jobLog(job, `${t.name}${node ? ` (node ${node})` : ''}: removing data no snapshot needs any more (prune) …`)
+        const r = await restic(targetResticRepo(t, node), ['prune', '--retry-lock', '2m'])
+        if (r.code !== 0) throw resticError(r, 'prune')
+      }
       setTargetState(t.id, { lastPrune: new Date().toISOString() })
     }
     if (!st.lastCheck || Date.now() - Date.parse(st.lastCheck.at) > 7 * 24 * 3600_000) await checkTargetLocked(t, job)
@@ -341,12 +357,18 @@ export async function maintainTargetLocked (t: BackupTarget, job: Job): Promise<
   if (!st.usage || Date.now() - Date.parse(st.usage.at) > 12 * 3600_000) await updateUsageLocked(t).catch(() => {})
 }
 
+/** The repositories at a target: the panel's (null, once created) and those of nodes. */
+function targetRepos (t: BackupTarget): (string | null)[] {
+  return [...(targetState(t.id).initialized ? [null] : []), ...targetNodeRepos(t.id)]
+}
+
 export async function checkTargetLocked (t: BackupTarget, job: Job, readData = false): Promise<void> {
-  jobLog(job, `${t.name}: checking the repository${readData ? ' (reading 5 % of the data)' : ''} …`)
-  const r = await restic(targetResticRepo(t), ['check', '--retry-lock', '2m', ...(readData ? ['--read-data-subset', '5%'] : [])])
   const at = new Date().toISOString()
-  if (r.code !== 0) {
-    const e = resticError(r, 'check')
+  for (const node of targetRepos(t)) {
+    jobLog(job, `${t.name}${node ? ` (node ${node})` : ''}: checking the repository${readData ? ' (reading 5 % of the data)' : ''} …`)
+    const r = await restic(targetResticRepo(t, node), ['check', '--retry-lock', '2m', ...(readData ? ['--read-data-subset', '5%'] : [])])
+    if (r.code === 0) continue
+    const e = resticError(r, `check${node ? ` (node ${node})` : ''}`)
     setTargetState(t.id, { lastCheck: { ok: false, at, message: e.message.slice(0, 300) } })
     audit({ source: 'system', actor: 'backups' }, 'backup.check', t.id, undefined, false, e.message)
     emit('backup.failed', { target: t.id, check: true, error: e.message })
@@ -366,37 +388,39 @@ async function updateUsageLocked (t: BackupTarget): Promise<void> {
 
 // ---------------------------------------------------------------- the snapshot list of a target
 
-export interface SnapshotRow { target: string; id: string; kind: 'restic' | 'archive'; source: string | null; plan: string | null; safety: number; time: string; size: number | null; base: string | null; paths: string | null; tags: string | null }
+export interface SnapshotRow { target: string; id: string; kind: 'restic' | 'archive'; repo: string | null; source: string | null; plan: string | null; safety: number; time: string; size: number | null; base: string | null; paths: string | null; tags: string | null }
 
 export async function refreshSnapshotsLocked (t: BackupTarget): Promise<number> {
   const rows: SnapshotRow[] = []
-  if (targetState(t.id).initialized) {
-    const r = await restic(targetResticRepo(t), ['snapshots', '--json', '--no-lock'], { timeoutMs: 300_000 })
-    if (r.code !== 0) throw resticError(r, 'listing snapshots')
+  for (const node of targetRepos(t)) {
+    const r = await restic(targetResticRepo(t, node), ['snapshots', '--json', '--no-lock'], { timeoutMs: 300_000 })
+    if (r.code !== 0) throw resticError(r, `listing snapshots${node ? ` (node ${node})` : ''}`)
     for (const s of JSON.parse(r.stdout || '[]') as any[]) {
       const tags: string[] = s.tags || []
       const src = tags.find(x => x.startsWith('src:'))?.slice(4) || null
       const base = tagBase(tags)
       const rel = base && Array.isArray(s.paths) ? s.paths.map((p: string) => (p === base ? '.' : p.startsWith(base + '/') ? p.slice(base.length + 1) : null)) : null
+      // a node's repository only counts for that node's servers (it cannot speak for anything else)
+      if (node && (!src?.startsWith('server:') || getConfig().servers.find(x => x.id === src.slice(7))?.node !== node)) continue
       rows.push({
-        target: t.id, id: s.id, kind: 'restic', source: src, plan: tags.find(x => x.startsWith('plan:'))?.slice(5) || null, safety: tags.includes('safety') ? 1 : 0,
+        target: t.id, id: s.id, kind: 'restic', repo: node, source: src, plan: tags.find(x => x.startsWith('plan:'))?.slice(5) || null, safety: tags.includes('safety') ? 1 : 0,
         time: new Date(s.time).toISOString(), size: s.summary?.total_bytes_processed ?? null, base, paths: rel && !rel.includes(null) ? JSON.stringify(rel) : null, tags: JSON.stringify(tags)
       })
     }
   }
   for (const f of await listArchiveFiles(t, targetArchiveRoot(t))) {
     const parts = f.path.split('/')
-    if (parts.length !== 3) continue
+    if (parts.length !== 3 || f.name.endsWith(SIG)) continue
     const time = stampTime(parts[2]!)
     if (!time) continue
-    rows.push({ target: t.id, id: f.path, kind: 'archive', source: sourceFromKey(parts[0]!), plan: parts[1]!, safety: 0, time, size: f.size, base: null, paths: null, tags: null })
+    rows.push({ target: t.id, id: f.path, kind: 'archive', repo: null, source: sourceFromKey(parts[0]!), plan: parts[1]!, safety: 0, time, size: f.size, base: null, paths: null, tags: null })
   }
   const db = useDb()
   db.exec('BEGIN')
   try {
     db.prepare('DELETE FROM backup_snapshots WHERE target = ?').run(t.id)
-    const ins = db.prepare('INSERT OR REPLACE INTO backup_snapshots(target, id, kind, source, plan, safety, time, size, base, paths, tags) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-    for (const x of rows) ins.run(x.target, x.id, x.kind, x.source, x.plan, x.safety, x.time, x.size, x.base, x.paths, x.tags)
+    const ins = db.prepare('INSERT OR REPLACE INTO backup_snapshots(target, id, kind, repo, source, plan, safety, time, size, base, paths, tags) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+    for (const x of rows) ins.run(x.target, x.id, x.kind, x.repo, x.source, x.plan, x.safety, x.time, x.size, x.base, x.paths, x.tags)
     db.exec('COMMIT')
   } catch (e) { db.exec('ROLLBACK'); throw e }
   setSetting(`backup.target.${t.id}.listed`, new Date().toISOString())
@@ -445,7 +469,7 @@ async function safetyBackupLocked (s: ServerEntry, action: SafetyAction | 'seed'
     const r = await backupSourceLocked({ src, target: t, mode: 'incremental', compression: 'gzip', include: [], exclude: SERVER_DEFAULT_EXCLUDES, consistency: 'save', tags: ['safety', `reason:${action}`], planDir: '_safety' }, job)
     finishRun(runId, { state: 'done', snapshot: r.snapshot, bytesAdded: r.bytesAdded, bytesTotal: r.bytesTotal, files: r.files })
     audit(actor, 'backup.safety', s.id, { action, target: t.id, snapshot: r.snapshot })
-    const f = await restic(targetResticRepo(t), ['forget', '--retry-lock', '2m', '--tag', `safety,${'src:' + src}`, '--group-by', 'host', '--keep-last', String(c.keepLast)])
+    const f = await restic(targetResticRepo(t, repoNode(t, src)), ['forget', '--retry-lock', '2m', '--tag', `safety,${'src:' + src}`, '--group-by', 'host', '--keep-last', String(c.keepLast)])
     if (f.code !== 0) jobLog(job, `retention of safety backups: ${resticError(f, 'forget').message}`)
     await refreshSnapshotsLocked(t).catch(() => {})
     return r
@@ -491,9 +515,10 @@ function restoreWork (t: BackupTarget, snap: SnapshotRow, paths: string[], stagi
     if (!snap.base) throw new Error('this snapshot does not say which folder it was taken of – restore it with restic directly')
     let included: string[] | null = null
     try { included = snap.paths ? JSON.parse(snap.paths) : null } catch {}
-    return { kind: 'restic', repository: targetRepoUrl(t), password: targetKey(t.id), snapshot: snap.id, base: snap.base, paths, included, staging, rcloneConfig }
+    return { kind: 'restic', repository: targetRepoUrl(t, snap.repo), password: targetKey(t.id, snap.repo), snapshot: snap.id, base: snap.base, paths, included, staging, rcloneConfig }
   }
-  return { kind: 'archive', archive: `${targetArchiveRoot(t)}/${snap.id}`, paths, staging, rcloneConfig }
+  // an archive must be signed by whoever writes this source there: the panel, or the node of the server itself
+  return { kind: 'archive', archive: `${targetArchiveRoot(t)}/${snap.id}`, paths, staging, rcloneConfig, sigKey: archiveSigKey(t.id, repoNode(t, snap.source)) }
 }
 
 /** Restores a backup into its source (or into another server with "into"). */
@@ -579,7 +604,7 @@ async function restoreSource (src: string, t: BackupTarget, snap: SnapshotRow, p
   if (src === 'craftdeck') {
     await backupExclusive('restore of craftdeck', job, async () => {
       rmSync(RESTORE_PENDING, { recursive: true, force: true })
-      await restoreToStaging(restoreWork(t, snap, paths, RESTORE_PENDING, targetRcloneConfig(t)), job)
+      try { await restoreToStaging(restoreWork(t, snap, paths, RESTORE_PENDING, targetRcloneConfig(t)), job) } catch (e) { rmSync(RESTORE_PENDING, { recursive: true, force: true }); throw e }
     })
     writeFileSync(join(RESTORE_PENDING, '.craftdeck-restore.json'), JSON.stringify({ at: new Date().toISOString(), target: t.id, snapshot: snap.id, actor: actorLabel(actor) }) + '\n', { mode: 0o600 })
     if (restartPanelSoon()) {
@@ -592,12 +617,21 @@ async function restoreSource (src: string, t: BackupTarget, snap: SnapshotRow, p
   if (src === 'luckperms') {
     const step = await luckpermsRestoreStep()
     await backupExclusive('restore of LuckPerms', job, async () => {
-      const read: PipeStep[] = snap.kind === 'restic'
-        ? [{ cmd: await backupTool('restic'), args: ['dump', snap.id, '/luckperms.sql'], env: toolEnv({ RESTIC_REPOSITORY: targetRepoUrl(t), RESTIC_PASSWORD: targetKey(t.id), RESTIC_CACHE_DIR: join(CACHE_DIR, 'restic'), RCLONE_CONFIG: targetRcloneConfig(t) || undefined }) }]
-        : [t.type === 'local' ? { cmd: 'cat', args: [`${targetArchiveRoot(t)}/${snap.id}`] } : { cmd: await backupTool('rclone'), args: ['cat', `${targetArchiveRoot(t)}/${snap.id}`], env: toolEnv({ RCLONE_CONFIG: RCLONE_CONF }) }, decompressStep(/\.zst$/.test(snap.id) ? 'zstd' : 'gzip')]
-      if (snap.kind === 'restic' && targetRepoUrl(t).startsWith('rclone:')) read[0]!.args.unshift('-o', `rclone.program=${await backupTool('rclone')}`)
+      let read: PipeStep[]
+      let tmp: string | null = null
+      if (snap.kind === 'restic') {
+        read = [{ cmd: await backupTool('restic'), args: ['dump', snap.id, '/luckperms.sql'], env: toolEnv({ RESTIC_REPOSITORY: targetRepoUrl(t, snap.repo), RESTIC_PASSWORD: targetKey(t.id, snap.repo), RESTIC_CACHE_DIR: join(CACHE_DIR, 'restic'), RCLONE_CONFIG: targetRcloneConfig(t) || undefined }) }]
+        if (targetRepoUrl(t).startsWith('rclone:')) read[0]!.args.unshift('-o', `rclone.program=${await backupTool('rclone')}`)
+      } else {
+        // an archive: fetched and its signature checked before anything goes into the database
+        mkdirSync(join(CRAFTDECK_HOME, 'staging'), { recursive: true, mode: 0o700 })
+        tmp = join(CRAFTDECK_HOME, 'staging', `luckperms-${Date.now()}.sql${/\.zst$/.test(snap.id) ? '.zst' : '.gz'}`)
+        await fetchVerifiedArchive(`${targetArchiveRoot(t)}/${snap.id}`, archiveSigKey(t.id), targetRcloneConfig(t), tmp)
+        jobLog(job, 'signature of the dump checked')
+        read = [{ cmd: 'cat', args: [tmp] }, decompressStep(/\.zst$/.test(snap.id) ? 'zstd' : 'gzip')]
+      }
       jobLog(job, 'loading the dump into the database …')
-      await backupPipeline([...read, step])
+      try { await backupPipeline([...read, step]) } finally { if (tmp) rmSync(tmp, { force: true }) }
     })
     const proxy = proxyServer()
     if (proxy && pidOf(proxy)) { await sendConsole(proxy, 'lpv networksync').catch(() => {}); jobLog(job, 'LuckPerms on the network: networksync sent') }
@@ -650,20 +684,20 @@ export async function browseSnapshot (target: string, id: string, path: string) 
   const t = getTarget(target)
   const snap = await findSnapshot(t.id, id)
   if (snap.kind !== 'restic' || !snap.base) throw createError({ statusCode: 400, statusMessage: 'only incremental backups can be browsed – an archive is restored or downloaded as a whole' })
-  return listSnapshotDir(targetResticRepo(t), snap.id, snap.base, path || '.')
+  return listSnapshotDir(targetResticRepo(t, snap.repo), snap.id, snap.base, path || '.')
 }
 
 export async function downloadBackup (target: string, id: string, path: string | undefined, out: Writable): Promise<void> {
   const t = getTarget(target)
   const snap = await findSnapshot(t.id, id)
   if (snap.kind === 'restic' && snap.source === 'luckperms') {
-    const r = await restic(targetResticRepo(t), ['dump', snap.id, '/luckperms.sql'], { stdoutTo: out })
+    const r = await restic(targetResticRepo(t, snap.repo), ['dump', snap.id, '/luckperms.sql'], { stdoutTo: out })
     if (r.code !== 0) throw resticError(r, 'download')
     return
   }
   if (snap.kind === 'restic') {
     if (!snap.base) throw createError({ statusCode: 400, statusMessage: 'unknown folder of this snapshot' })
-    await streamBackup({ kind: 'restic', repository: targetRepoUrl(t), password: targetKey(t.id), snapshot: snap.id, base: snap.base, path, rcloneConfig: targetRcloneConfig(t) }, out)
+    await streamBackup({ kind: 'restic', repository: targetRepoUrl(t, snap.repo), password: targetKey(t.id, snap.repo), snapshot: snap.id, base: snap.base, path, rcloneConfig: targetRcloneConfig(t) }, out)
     return
   }
   await streamBackup({ kind: 'archive', archive: `${targetArchiveRoot(t)}/${snap.id}`, rcloneConfig: targetRcloneConfig(t) }, out)

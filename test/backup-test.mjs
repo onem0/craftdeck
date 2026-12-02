@@ -31,7 +31,7 @@ const SECRET = 'S3cr3t-' + randomBytes(6).toString('hex')
 let failed = 0
 const procs = []
 
-function ok (cond, what) { if (cond) console.log(`  ✔ ${what}`); else { failed++; console.log(`  ✘ ${what}`) } }
+function ok (cond, what, info = '') { if (cond) console.log(`  ✔ ${what}`); else { failed++; console.log(`  ✘ ${what}${info ? ` -> ${info}` : ''}`) } }
 async function api (method, path, body, opts = {}) {
   const r = await fetch(BASE + path, { method, headers: { authorization: 'Bearer ' + TOKEN, 'x-craftdeck-client': 'cli', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined })
   if (opts.raw) return r
@@ -151,6 +151,28 @@ async function main () {
   ok(readFileSync(join(SRV, 'plugins', 'Foo', 'config.yml'), 'utf8') === 'a: 2\n', 'full restore of the configs archive: config back')
   ok(existsSync(join(SRV, 'plugins', 'Foo.jar')), 'full restore of a configs backup keeps the plugin jars (only what the backup holds is replaced)')
   ok(existsSync(join(SRV, 'world', 'region', 'r.0.0.mca')), '… and the world')
+  ok((await api('GET', '/backups/snapshots?source=server:bktest&target=bt-s3')).filter(s => s.kind === 'archive').length === 1, 'the signature file is not listed as a backup')
+
+  // archives are signed: one changed (or put there) by someone else is never unpacked
+  const arcFile = join(W, 'serve-s3', 'bucket1', 'cd', 'archives', arc.id)
+  ok(existsSync(arcFile + '.sig'), 'the archive has a signature next to it')
+  writeFileSync(join(SRV, 'plugins', 'Foo', 'config.yml'), 'a: 4\n')
+  const orig = readFileSync(arcFile)
+  // a valid archive with other content in its place (what someone with the target's credentials could do)
+  const evilDir = join(W, 'evil')
+  mkdirSync(join(evilDir, 'plugins', 'Foo'), { recursive: true })
+  writeFileSync(join(evilDir, 'plugins', 'Foo', 'config.yml'), 'a: evil\n')
+  writeFileSync(join(evilDir, '.craftdeck-backup.json'), JSON.stringify({ craftdeck: 'backup', version: 1, paths: ['plugins/Foo/config.yml'] }))
+  execFileSync('tar', ['-czf', arcFile, '-C', evilDir, '.craftdeck-backup.json', 'plugins/Foo/config.yml'])
+  const tam = await job(await api('POST', '/backups/restore', { target: 'bt-s3', snapshot: arc.id, safety: false }), true)
+  ok(tam.state === 'failed' && /signature/.test(tam.error) && readFileSync(join(SRV, 'plugins', 'Foo', 'config.yml'), 'utf8') === 'a: 4\n', 'a changed archive is refused and nothing is restored', `${tam.state} ${tam.error} ${tam.log?.slice(-4).map(l => l.msg).join(' | ')}`)
+  writeFileSync(arcFile, orig)
+  rmSync(arcFile + '.sig')
+  const uns = await job(await api('POST', '/backups/restore', { target: 'bt-s3', snapshot: arc.id, safety: false }), true)
+  ok(uns.state === 'failed' && /no signature/.test(uns.error), 'an archive without signature is refused')
+  const davArc = (await api('GET', '/backups/snapshots?source=server:bktest&target=bt-dav')).find(s => s.kind === 'archive')
+  await job(await api('POST', '/backups/restore', { target: 'bt-dav', snapshot: davArc.id, safety: false }))
+  ok(readFileSync(join(SRV, 'plugins', 'Foo', 'config.yml'), 'utf8') === 'a: 2\n', 'the signed copy on WebDAV restores fine')
 
   // ------------------------------------------------------------ download of an incremental backup
   const zr = await api('GET', `/backups/download?target=bt-local&snapshot=${snaps[0].id}&path=plugins`, undefined, { raw: true })
@@ -226,6 +248,13 @@ async function main () {
   ok(imp.result.id === 'bt-s3' && imp.log.some(l => /backup\(s\) found/.test(l.msg)), 'importing the kit brings the target back with its backups')
   const bad = await job(await api('POST', '/backups/kit', { ...kit, target: { ...kit.target, id: 'bt-s3b' }, key: 'wrong-key-123' }), true)
   ok(bad.state === 'failed' && /wrong key/.test(bad.error), 'a kit with the wrong key is refused')
+  // a kit is a file from outside: rclone options that run commands or read files must not come in with it
+  const marker = join(W, 'pwned')
+  const evil = { ...kit, target: { ...kit.target, id: 'bt-s3c' }, rclone: kit.rclone.trimEnd() + `\nssh = sh -c 'touch ${marker}'\nbearer_token_command = touch ${marker}\nkey_file = /etc/passwd\nenv_auth = true\n` }
+  const ev = await job(await api('POST', '/backups/kit', evil), true)
+  const sec = readFileSync(join(HOME, 'secrets', 'backup', 'rclone.conf'), 'utf8').split(/\n(?=\[)/).find(x => x.startsWith('[t_bt-s3c]')) || ''
+  ok(ev.state === 'done' && sec.includes('secret_access_key') && !/^(ssh|bearer_token_command|key_file) =/m.test(sec) && /^env_auth = false$/m.test(sec), 'an imported kit only brings the options craftdeck uses (no ssh, bearer_token_command, key_file; env_auth stays off)')
+  ok(!existsSync(marker), '… and nothing of it ran')
 
   // ------------------------------------------------------------ secrets
   console.log('secrets')
@@ -243,7 +272,7 @@ async function cleanup () {
   for (const p of procs) p.kill()
   if (KEEP) { console.log(`kept: ${W}`); return }
   for (const id of ['bt-inc', 'bt-arc', 'bt-smb']) await api('DELETE', `/backups/plans/${id}`, {}, { soft: true })
-  for (const id of ['bt-local', 'bt-s3', 'bt-dav', 'bt-sftp', 'bt-s3b', 'bt-smb']) await api('DELETE', `/backups/targets/${id}`, {}, { soft: true })
+  for (const id of ['bt-local', 'bt-s3', 'bt-dav', 'bt-sftp', 'bt-s3b', 'bt-s3c', 'bt-smb']) await api('DELETE', `/backups/targets/${id}`, {}, { soft: true })
   await api('DELETE', '/servers/bktest/registry', {}, { soft: true })
   rmSync(W, { recursive: true, force: true })
 }

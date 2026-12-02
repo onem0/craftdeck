@@ -30,8 +30,11 @@ All notable changes to this project are documented here. The format follows [Kee
   - **Safety backups** before restores, server software updates, plugin updates and Modrinth installs (optionally
     world changes): incremental into `backups/safety`, the last 5 per server, not again within 10 minutes. If one
     fails, the action does not run. The same for the panel, CLI, automation, MCP and `/cloud exec`.
-  - Services on **remote nodes**: to S3/SMB/SFTP/WebDAV the node writes directly (the agent gets the credentials for
-    one run only); for local folders and cloud drives the panel copies them into a mirror first.
+  - Services on **remote nodes**: to S3/SMB/SFTP/WebDAV the node writes directly into a repository of its own
+    (`restic-node-<node>`, own key – it never gets the panel's key; the agent gets the credentials for one run only);
+    for local folders and cloud drives the panel copies them into a mirror first.
+  - Archives are signed (`.sig` next to them) and checked before a restore; recovery kits only bring the rclone
+    options craftdeck uses.
   - Automation action *Backup plan*.
   - MCP permissions *Read backups* and *Back up now* (limited to plans) with the tools `list_backups`,
     `list_backup_runs` and `run_backup`.

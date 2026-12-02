@@ -112,7 +112,9 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
      tags TEXT,                 -- JSON
      PRIMARY KEY (target, id)
    );
-   CREATE INDEX IF NOT EXISTS backup_snapshots_source ON backup_snapshots(source, time);`
+   CREATE INDEX IF NOT EXISTS backup_snapshots_source ON backup_snapshots(source, time);`,
+  // the repository a snapshot is in: NULL = the panel's (restic/), else a node's own (restic-node-<node>/)
+  `ALTER TABLE backup_snapshots ADD COLUMN repo TEXT;`
 ]
 
 export function useDb (): DatabaseSync {

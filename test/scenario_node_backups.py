@@ -156,6 +156,21 @@ try:
     check("no credentials left on the node", not left, left)
     snaps = api("GET", f"/backups/snapshots?source=server:{sid}")
     check("a snapshot on both targets", {x["target"] for x in snaps} >= {"sftp", "here"}, snaps)
+    check("the node's snapshots are in a repository of its own", all(x["repo"] == NODE_ID for x in snaps if x["target"] == "sftp") and os.path.isdir(f"{BASE}/sftp/bk/restic-node-{NODE_ID}"), [(x["target"], x["repo"]) for x in snaps])
+    check("… with a key of its own (the node never gets the panel's key)", os.path.exists(f"{HEAD}/secrets/backup/sftp.node-{NODE_ID}.key") and open(f"{HEAD}/secrets/backup/sftp.node-{NODE_ID}.key").read() != open(f"{HEAD}/secrets/backup/sftp.key").read())
+    kit = api("GET", "/backups/targets/sftp/kit")
+    check("the recovery kit has the node's key too", NODE_ID in (kit.get("nodeKeys") or {}))
+
+    # an archive written by the node: signed with the node's key, checked by the node on restore
+    api("POST", "/backups/plans", {"id": "nodearc", "name": "Node archive", "sources": [f"server:{sid}"], "targets": ["sftp"], "mode": "archive", "include": ["notes.txt"], "schedule": None})
+    r = job(api("POST", "/backups/plans/nodearc/run", {}), 1800)
+    check("archive written by the node", r["state"] == "done", r.get("error"))
+    arcs = [x for x in api("GET", f"/backups/snapshots?source=server:{sid}&target=sftp") if x["kind"] == "archive"]
+    check("… and signed", arcs and os.path.exists(f"{BASE}/sftp/bk/archives/{arcs[0]['id']}.sig"), arcs)
+    api("PUT", f"/servers/{sid}/file", {"path": "notes.txt", "content": "changed before the archive restore\n"})
+    r = job(api("POST", "/backups/restore", {"target": "sftp", "snapshot": arcs[0]["id"], "warnSeconds": 0, "safety": False}), 1800)
+    check("restore of the node's archive (signature checked on the node)", r["state"] == "done" and open(f"{s['dir']}/notes.txt").read() == "original\n" and any("signature of the archive checked" in l["msg"] for l in r["log"]), r.get("error") or [l["msg"] for l in r["log"]][-4:])
+    check("… the server runs again", wait(lambda: services()[sid]["state"] == "running", 120, 3))
 
     # ---- restores (server running: stopped, safety backup, restored, started)
     for tgt in ["sftp", "here"]:

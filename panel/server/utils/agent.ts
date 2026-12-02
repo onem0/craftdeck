@@ -314,7 +314,7 @@ export async function agentBackupRun (b: { service?: string; work?: BackupWork; 
     rcloneConfig: null,
     ...(w.mode === 'incremental'
       ? { repository: backupTargetString(w.repository, 'repository', /^rclone:t_[a-z][a-z0-9-]{0,23}:/), password: String(w.password || '') }
-      : { archive: backupTargetString(w.archive, 'archive', /^t_[a-z][a-z0-9-]{0,23}:/) })
+      : { archive: backupTargetString(w.archive, 'archive', /^t_[a-z][a-z0-9-]{0,23}:/), sigKey: /^[0-9a-f]{64}$/.test(String(w.sigKey)) ? String(w.sigKey) : bad('sigKey') })
   }
   if (work.mode === 'incremental' && work.password!.length < 8) bad('password')
   const conf = runRcloneConfig(b.rclone)
@@ -338,7 +338,7 @@ export async function agentBackupRestore (b: { service?: string; work?: RestoreW
   try {
     const work: RestoreWork = w.kind === 'restic'
       ? { kind: 'restic', repository: backupTargetString(w.repository, 'repository', /^rclone:t_[a-z][a-z0-9-]{0,23}:/), password: String(w.password || ''), snapshot: String(w.snapshot || '').replace(/[^0-9a-f]/g, ''), base: backupTargetString(w.base, 'base', /^\//), paths, included: Array.isArray(w.included) ? normalizeRestorePaths(w.included) : null, staging, rcloneConfig: conf }
-      : { kind: 'archive', archive: backupTargetString(w.archive, 'archive', /^t_[a-z][a-z0-9-]{0,23}:/), paths, staging, rcloneConfig: conf }
+      : { kind: 'archive', archive: backupTargetString(w.archive, 'archive', /^t_[a-z][a-z0-9-]{0,23}:/), paths, staging, rcloneConfig: conf, sigKey: /^[0-9a-f]{64}$/.test(String(w.sigKey)) ? String(w.sigKey) : bad('sigKey') }
     const included = await restoreToStaging(work, job)
     const keep = b.keepOld ? join(ARCHIVE_DIR, 'restore-replaced', `${s.id}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`) : undefined
     return swapRestored(s.dir, staging, paths, included, job, { keepOldIn: keep })
