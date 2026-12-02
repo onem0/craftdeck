@@ -1,4 +1,4 @@
-// Runs once when the panel starts: database, scheduler, cloud manager, updater, autostart after a reboot.
+// Runs once when the panel starts: database, scheduler, cloud manager, updater, web pages port, autostart after a reboot.
 // CRAFTDECK_SMOKE=1 (the updater's smoke test of a new build): only the database and the API – no manager,
 // no scheduler, no autostart, nothing that could touch a server.
 import { readFileSync } from 'node:fs'
@@ -12,6 +12,7 @@ export default defineNitroPlugin(() => {
       useDb()
       getConfig()
       agentToken()
+      ;(globalThis as any).__craftdeckConnect = agentWebConnect // the panel's connections to web ports of the services
       agentCleanBackupSecrets()
       const removed = agentCleanup().removed
       if (removed.length) console.log(`[craftdeck] removed leftovers: ${removed.join(', ')}`)
@@ -36,6 +37,7 @@ export default defineNitroPlugin(() => {
       startNodeLinks()
       startCloudManager()
       startUpdateTimer()
+      startWebProxy()
       bootstrapOnStart()
       autostartAfterBoot().catch(e => console.error('[craftdeck] autostart', e))
     }

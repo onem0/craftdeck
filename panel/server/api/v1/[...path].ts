@@ -14,6 +14,7 @@ import { registerProxyRoutes } from '../../api-routes/proxy'
 import { registerMcpRoutes } from '../../api-routes/mcp'
 import { registerAgentRoutes } from '../../api-routes/agent'
 import { registerBackupRoutes } from '../../api-routes/backups'
+import { registerWebRoutes } from '../../api-routes/web'
 
 if (!routeTable.length) {
   registerCoreRoutes()
@@ -30,6 +31,7 @@ if (!routeTable.length) {
   registerProxyRoutes()
   registerMcpRoutes()
   registerBackupRoutes()
+  registerWebRoutes()
   if (IS_AGENT) registerAgentRoutes()
 }
 

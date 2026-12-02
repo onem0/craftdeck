@@ -295,6 +295,21 @@ const en = {
     warnings: 'Needs attention'
   },
   audit: { title: 'Audit log', when: 'Time', who: 'Who', action: 'Action', target: 'Target', more: 'Load older', search: 'Search …' },
+  web: {
+    tab: 'Web', title: 'Web pages', settings: 'Web pages of the servers', enabled: 'Web port on',
+    settingsHint: 'Web pages of plugins (maps, statistics …) through craftdeck: every port a server listens on is reachable at /<server>/<port>/ on the web port – a separate address from the panel, so a page can never act as you in the panel.',
+    port: 'Web port', portHint: 'Empty = panel port + 1 ({port}).', publicUrl: 'Public address', publicUrlHint: 'When the web port is reached through a tunnel or reverse proxy (e.g. https://web.example.net): links go there and the host name is accepted. Empty = the address of the panel on the web port.',
+    allowlist: 'IP allowlist of the web port (CIDR)', allowlistHint: 'Empty = the same as the panel. 0.0.0.0/0 and ::/0 = everybody (for public pages).',
+    listening: 'Listening on {list}', notListening: 'The web port is not open (off, or the port is in use – see the panel log).',
+    hint: 'Ports the server process listens on besides its game and RCON port. Pages are opened through the web port of craftdeck: {base}',
+    hintNoPublic: 'Reached through a tunnel or reverse proxy? Set its address under Settings → Web pages.',
+    address: 'Listens on', http: 'HTTP', noHttp: 'no HTTP answer', open: 'Open', preview: 'Preview', hidePreview: 'Hide preview', access: 'Who may open it',
+    auth: { panel: 'Panel password', password: 'Own password', public: 'Everybody', off: 'Nobody (off)' },
+    authHint: { panel: 'Login with the panel password (or an open panel session in this browser).', password: 'Its own password – for people without panel access.', public: 'No login. Only for pages that show nothing private.', off: 'The page is not reachable through craftdeck.' },
+    scope: 'Applies to', scopeServer: 'this server', scopeTask: 'all services of {task}', newPassword: 'New password (at least 6 characters)', passwordSet: 'password set – leave empty to keep it',
+    reset: 'Reset to default', none: 'This server listens on no other port right now.', notRunning: 'The server is not running – its ports are shown while it runs.', unknown: 'The ports of this server are unknown: its node is not connected, or its agent needs an update.',
+    saved: 'Saved settings of ports that are not open right now', disabledAll: 'The web port is switched off (Settings → Web pages).', fromTask: 'from task'
+  },
   settings: { title: 'Settings', detected: 'Detected', password: 'Password (optional)', passwordOn: 'Password protection enabled', passwordOff: 'No password – access only from LAN/Tailscale (allowlist).', setPassword: 'Set password', newPassword: 'New password (at least 8 characters)', disablePassword: 'Remove password', access: 'Access', port: 'Port', bind: 'Bind (IPs or interfaces)', resolved: 'Current', allowlist: 'IP allowlist (CIDR)', hosts: 'Allowed host names', restartPanel: 'Restart panel', restartHint: 'Bind/port/allowlist apply after a panel restart. Minecraft servers keep running.', token: 'API token (CLI)', tokenHint: 'Stored in {file} (mode 600). Creating a new one invalidates the old one.', rotate: 'Create new', language: 'Language', defaultLang: 'Default panel language', timezone: 'Time zone', stopWarning: 'Default warning time (s)', stopMessage: 'Stop announcement', restartMessage: 'Restart announcement', messageHint: '{server} = name, {seconds} = time left', extra: 'Other tmux sessions (priority)', extraHint: 'e.g. a heavy background job with a low weight. Cores empty = all.', session: 'Session', label: 'Label', oom: 'oom_score_adj' }
 }
 

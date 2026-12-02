@@ -86,7 +86,12 @@ export function procStats (pid: number): ProcStats | null {
 
 /** TCP ports in LISTEN state with their bind address (from /proc/net/tcp{,6}). */
 export function listeningPorts (): { address: string; port: number }[] {
-  const out: { address: string; port: number }[] = []
+  return listeningSockets().map(({ address, port }) => ({ address, port }))
+}
+
+/** TCP sockets in LISTEN state with their bind address and socket inode. */
+export function listeningSockets (): { address: string; port: number; inode: number }[] {
+  const out: { address: string; port: number; inode: number }[] = []
   for (const f of ['/proc/net/tcp', '/proc/net/tcp6']) {
     if (!existsSync(f)) continue
     for (const line of readFileSync(f, 'utf8').split('\n').slice(1)) {
@@ -104,10 +109,31 @@ export function listeningPorts (): { address: string; port: number }[] {
         }
         address = words.map(w => w.replace(/^0+(?=.)/, '')).join(':')
       }
-      out.push({ address, port: parseInt(hexPort, 16) })
+      out.push({ address, port: parseInt(hexPort, 16), inode: Number(p[9]) || 0 })
     }
   }
   return out
+}
+
+/** TCP ports a process listens on (its own sockets, matched by inode), with the bind address. */
+export function processListening (pid: number): { address: string; port: number }[] {
+  const inodes = new Set<number>()
+  try {
+    for (const fd of readdirSync(`/proc/${pid}/fd`)) {
+      try {
+        const m = /^socket:\[(\d+)\]$/.exec(readlinkSync(`/proc/${pid}/fd/${fd}`))
+        if (m) inodes.add(Number(m[1]))
+      } catch {}
+    }
+  } catch { return [] }
+  const seen = new Set<number>()
+  const out: { address: string; port: number }[] = []
+  for (const s of listeningSockets()) {
+    if (!s.inode || !inodes.has(s.inode) || seen.has(s.port)) continue
+    seen.add(s.port)
+    out.push({ address: s.address, port: s.port })
+  }
+  return out.sort((a, b) => a.port - b.port)
 }
 
 export function isListening (port: number): boolean {

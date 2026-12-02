@@ -25,6 +25,7 @@
         <template #worlds><ServerWorlds :id="id" /></template>
         <template #updates><ServerUpdates :id="id" @changed="refresh" /></template>
         <template #backups><ServerBackups :id="id" :info="info" @changed="refresh" /></template>
+        <template #web><ServerWeb :id="id" /></template>
         <template #logs><ServerLogs :id="id" /></template>
       </UTabs>
       <div v-else class="text-muted">{{ error || t('common.loading') }}</div>
@@ -41,11 +42,11 @@ const { data: info, error, refresh } = useLoad<any>(() => `/servers/${id.value}`
 const tab = ref(String(route.query.tab || 'overview'))
 watch(tab, v => navigateTo({ query: { ...route.query, tab: v } }, { replace: true }))
 const tabs = computed(() => {
-  const all = ['overview', 'console', 'players', 'properties', 'files', 'jvm', 'plugins', 'worlds', 'updates', 'backups', 'logs']
+  const all = ['overview', 'console', 'players', 'properties', 'files', 'jvm', 'plugins', 'worlds', 'updates', 'backups', 'web', 'logs']
   const s = sw.info(info.value?.type)
   const hide = [...(s.kind === 'proxy' ? ['properties', 'worlds'] : []), ...(s.addons ? [] : ['plugins'])]
-  const label = (x: string) => x === 'plugins' && s.addons?.dir === 'mods' ? t('server.tabs.mods') : t(`server.tabs.${x}`)
-  const icons: Record<string, string> = { overview: 'i-lucide-info', console: 'i-lucide-terminal', players: 'i-lucide-users', properties: 'i-lucide-sliders-horizontal', files: 'i-lucide-folder-open', jvm: 'i-lucide-cpu', plugins: 'i-lucide-puzzle', worlds: 'i-lucide-globe', updates: 'i-lucide-download', backups: 'i-lucide-archive', logs: 'i-lucide-file-text' }
+  const label = (x: string) => x === 'plugins' && s.addons?.dir === 'mods' ? t('server.tabs.mods') : x === 'web' ? t('web.tab') : t(`server.tabs.${x}`)
+  const icons: Record<string, string> = { overview: 'i-lucide-info', console: 'i-lucide-terminal', players: 'i-lucide-users', properties: 'i-lucide-sliders-horizontal', files: 'i-lucide-folder-open', jvm: 'i-lucide-cpu', plugins: 'i-lucide-puzzle', worlds: 'i-lucide-globe', updates: 'i-lucide-download', backups: 'i-lucide-archive', web: 'i-lucide-app-window', logs: 'i-lucide-file-text' }
   return all.filter(x => !hide.includes(x)).map(x => ({ label: label(x), value: x, slot: x, icon: icons[x] }))
 })
 </script>

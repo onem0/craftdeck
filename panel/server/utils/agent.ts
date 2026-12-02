@@ -109,6 +109,7 @@ export interface AgentServiceState {
   stoppingS: number | null
   bridge: { jar: string | null; fingerprint: string | null }
   luckperms: string | null
+  webPorts?: { address: string; port: number }[] // TCP ports its java process listens on besides the game/RCON port (web pages)
 }
 
 export interface AgentState {
@@ -148,7 +149,8 @@ export async function agentState (): Promise<AgentState> {
       rcon: isGameServer(s) && existsSync(s.dir) && rconInfo(s).enabled,
       stoppingS: pid ? stoppingFor(s.id) : null,
       bridge: bridgeOf(s),
-      luckperms: software(s.type).luckperms ? jarsIn(s.dir, software(s.type).luckperms!).sort().pop() || null : null
+      luckperms: software(s.type).luckperms ? jarsIn(s.dir, software(s.type).luckperms!).sort().pop() || null : null,
+      webPorts: pid ? webPortsOfPid(s, pid) : []
     }
   }
   const h = hostStatus()

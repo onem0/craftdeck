@@ -37,6 +37,8 @@ function sync () {
     const srv = createServer(listener)
     srv.headersTimeout = 20000
     srv.requestTimeout = 0 // SSE console streams stay open
+    // a node agent: connections of the panel to web ports of its services (server/utils/web.ts)
+    srv.on('connect', (req, socket, head) => { const h = globalThis.__craftdeckConnect; if (h) h(req, socket, head); else socket.destroy() })
     srv.on('error', (err) => { console.error(`[craftdeck] ${addr}:${port}: ${err.code || err.message}`); servers.delete(addr) })
     srv.listen(port, addr, () => console.log(`[craftdeck] listening on http://${addr.includes(':') ? `[${addr}]` : addr}:${port}`))
     servers.set(addr, srv)

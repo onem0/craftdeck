@@ -10,6 +10,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request, type IncomingMessage, type Server } from 'node:http'
+import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { H3Event } from 'h3'
@@ -433,6 +434,26 @@ function agentError (n: NodeEntry, status: number, text: string): Error {
   return createError({ statusCode: status >= 500 ? 502 : status, statusMessage: `node ${n.id}: ${String(msg).replace(/[\r\n]+/g, ' ').slice(0, 300)}` })
 }
 
+/**
+ * A TCP connection to a web port of a service on the node (docs/web.md): CONNECT through the SSH tunnel, the agent
+ * connects only to ports its services listen on.
+ */
+export function agentTcp (n: NodeEntry, port: number, timeoutMs = 10_000): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    if (!existsSync(agentSocket(n.id))) return reject(new Error(`node ${n.id} is not connected`))
+    const r = request({ socketPath: agentSocket(n.id), method: 'CONNECT', path: `127.0.0.1:${port}`, headers: agentHeaders(n) })
+    const timer = setTimeout(() => { r.destroy(); reject(new Error(`node ${n.id}: timed out`)) }, timeoutMs)
+    r.on('connect', (res, socket: Socket, head: Buffer) => {
+      clearTimeout(timer)
+      if (res.statusCode !== 200) { socket.destroy(); return reject(new Error(`node ${n.id}: ${res.statusCode} ${res.statusMessage || ''}`.trim())) }
+      if (head.length) socket.unshift(head)
+      resolve(socket)
+    })
+    r.on('error', (e: any) => { clearTimeout(timer); reject(new Error(`node ${n.id}: ${e.code === 'ECONNRESET' || /hang up/.test(e.message) ? 'the agent refused (update the node?)' : e.code || e.message}`)) })
+    r.end()
+  })
+}
+
 /** A JSON request to the agent of a node through its SSH connection. */
 export function agentRequest<T = any> (n: NodeEntry, method: string, path: string, body?: unknown, opts: { timeoutMs?: number } = {}): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -638,7 +659,8 @@ export async function remoteCommand (n: NodeEntry, s: ServerEntry, command: stri
 // ---------------------------------------------------------------- server pages of remote servers
 
 const PANEL_ROUTES = new Set(['/servers/:id', '/servers/:id/start', '/servers/:id/stop', '/servers/:id/kill', '/servers/:id/restart', '/servers/:id/command',
-  '/servers/:id/settings', '/servers/:id/registry', '/servers/:id/players/:player/:action', '/servers/:id/whitelist', '/servers/:id/priority'])
+  '/servers/:id/settings', '/servers/:id/registry', '/servers/:id/players/:player/:action', '/servers/:id/whitelist', '/servers/:id/priority',
+  '/servers/:id/web', '/servers/:id/web/:port'])
 
 /** Routes of a remote server that its agent answers (files, plugins, worlds, logs, console, properties …). */
 export function forwardedNode (routePath: string, params: Params): NodeEntry | null {

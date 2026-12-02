@@ -92,7 +92,8 @@ export function registerCoreRoutes (): void {
       tokenFile: TOKEN_FILE,
       home: CRAFTDECK_HOME,
       integrations: c.integrations,
-      extraPriority: c.extraPriority
+      extraPriority: c.extraPriority,
+      web: webInfo()
     }
   })
 
@@ -123,7 +124,41 @@ export function registerCoreRoutes (): void {
         c.network[k] = v || undefined; changed.push(k)
       }
       if (b.sessionHours !== undefined) { c.panel.auth.sessionHours = Math.max(1, Math.min(24 * 90, Number(b.sessionHours) || 168)); changed.push('sessionHours') }
+      if (b.web !== undefined) {
+        const w = b.web
+        if (!w || typeof w !== 'object') throw createError({ statusCode: 400, statusMessage: 'web: object' })
+        if (w.enabled !== undefined) { c.web.enabled = !!w.enabled; changed.push('web.enabled') }
+        if (w.port !== undefined) {
+          if (w.port === null || w.port === '' || w.port === 0) delete c.web.port
+          else {
+            const p = Number(w.port)
+            if (!(Number.isInteger(p) && p >= 1024 && p < 65536)) throw createError({ statusCode: 400, statusMessage: 'web.port 1024..65535' })
+            c.web.port = p
+          }
+          if ((c.web.port || c.panel.port + 1) === c.panel.port) throw createError({ statusCode: 400, statusMessage: 'web.port must differ from the panel port' })
+          changed.push('web.port')
+        }
+        if (w.publicUrl !== undefined) {
+          const u = String(w.publicUrl ?? '').trim().replace(/\/+$/, '')
+          if (u) {
+            let url: URL
+            try { url = new URL(u) } catch { throw createError({ statusCode: 400, statusMessage: 'web.publicUrl: an address like https://web.example.net' }) }
+            if (!['http:', 'https:'].includes(url.protocol) || url.pathname !== '/' || url.search || url.hash || url.username || url.password) throw createError({ statusCode: 400, statusMessage: 'web.publicUrl: only http(s)://host[:port], no path' })
+          }
+          c.web.publicUrl = u
+          changed.push('web.publicUrl')
+        }
+        if (w.allowlist !== undefined) {
+          if (w.allowlist === null || (Array.isArray(w.allowlist) && !w.allowlist.length)) delete c.web.allowlist
+          else {
+            if (!Array.isArray(w.allowlist) || !w.allowlist.every((x: unknown) => typeof x === 'string' && /^[\da-fA-F.:]+\/\d{1,3}$/.test(x))) throw createError({ statusCode: 400, statusMessage: 'web.allowlist: list of CIDRs' })
+            c.web.allowlist = w.allowlist
+          }
+          changed.push('web.allowlist')
+        }
+      }
     })
+    if (changed.some(x => x.startsWith('web.'))) syncWebProxy()
     audit(actorOf(event), 'settings.update', null, { changed })
     return { ok: true, changed, restartRequired: changed.some(x => ['bind', 'port', 'allowlist'].includes(x)) }
   })

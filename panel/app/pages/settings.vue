@@ -39,6 +39,18 @@
           </div>
         </UCard>
         <UCard>
+          <template #header><div class="font-semibold">{{ t('web.settings') }}</div></template>
+          <div class="space-y-3">
+            <div class="text-xs text-muted">{{ t('web.settingsHint') }}</div>
+            <USwitch v-model="webOn" :label="t('web.enabled')" />
+            <UFormField :label="t('web.port')" :description="t('web.portHint', { port: s.port + 1 })"><UInput v-model="webPortIn" type="number" :placeholder="String(s.port + 1)" /></UFormField>
+            <UFormField :label="t('web.publicUrl')" :description="t('web.publicUrlHint')"><UInput v-model="webUrl" class="w-full font-mono" placeholder="https://web.example.net" /></UFormField>
+            <UFormField :label="t('web.allowlist')" :description="t('web.allowlistHint')"><UTextarea v-model="webAllow" :rows="2" class="w-full font-mono" /></UFormField>
+            <div class="text-xs text-muted">{{ s.web.listening.length ? t('web.listening', { list: s.web.listening.map((a: string) => `${a}:${s.web.port}`).join(', ') }) : t('web.notListening') }}</div>
+            <UButton icon="i-lucide-save" :label="t('common.save')" @click="saveWeb" />
+          </div>
+        </UCard>
+        <UCard>
           <template #header><div class="font-semibold">{{ t('settings.timezone') }}</div></template>
           <div class="space-y-3">
             <UFormField :label="t('settings.timezone')"><UInput v-model="timezone" /></UFormField>
@@ -84,6 +96,10 @@ const warn = ref(60)
 const stopMsg = ref('')
 const restartMsg = ref('')
 const extra = ref<any[]>([])
+const webOn = ref(true)
+const webPortIn = ref<string | number>('')
+const webUrl = ref('')
+const webAllow = ref('')
 async function load () {
   s.value = await get('/settings')
   port.value = s.value.port
@@ -95,6 +111,10 @@ async function load () {
   stopMsg.value = s.value.stopMessage
   restartMsg.value = s.value.restartMessage
   extra.value = clone(s.value.extraPriority || [])
+  webOn.value = s.value.web.enabled
+  webPortIn.value = s.value.web.configuredPort ?? ''
+  webUrl.value = s.value.web.publicUrl
+  webAllow.value = (s.value.web.allowlist || []).join('\n')
 }
 const ifaces = ref<any[]>([])
 onMounted(async () => { await load(); ifaces.value = await get('/settings/interfaces').catch(() => []) })
@@ -112,6 +132,13 @@ async function saveAccess () {
 }
 async function saveGeneral () {
   try { await put('/settings', { timezone: timezone.value, defaultStopWarningSeconds: warn.value, stopMessage: stopMsg.value, restartMessage: restartMsg.value }); ok(); await load() } catch {}
+}
+async function saveWeb () {
+  try {
+    await put('/settings', { web: { enabled: webOn.value, port: webPortIn.value === '' ? null : Number(webPortIn.value), publicUrl: webUrl.value, allowlist: list(webAllow.value) } })
+    ok()
+    await load()
+  } catch {}
 }
 async function saveExtra () {
   try { await put('/settings/extra-priority', { extraPriority: extra.value.filter(e => e.tmux).map(e => ({ ...e, cpus: e.cpus || undefined, oomScoreAdj: e.oomScoreAdj === '' ? undefined : e.oomScoreAdj })) }); ok(); await load() } catch {}

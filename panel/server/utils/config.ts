@@ -225,6 +225,30 @@ export function defaultBackups (): BackupConfig {
   }
 }
 
+/**
+ * Web pages of the servers (docs/web.md): every TCP port a server's own process listens on (a map, statistics …) is
+ * reachable through the panel's web port at /<server or task>/<port>/ – a different origin than the panel, so the
+ * pages can never act as the logged-in admin.
+ */
+export type WebAuth = 'panel' | 'password' | 'public' | 'off'
+
+export interface WebPortSetting {
+  auth: WebAuth // panel: the panel password (or a panel session); password: an own password; public: nobody is asked; off: not reachable
+  passwordHash?: string | null // bcrypt, auth "password"
+}
+
+export interface WebConfig {
+  enabled: boolean
+  port?: number // default: the panel port + 1
+  publicUrl: string // e.g. https://web.example.net – the panel links there; its host is accepted on the web port
+  allowlist?: string[] // CIDRs that may use the web port (default: the panel's allowlist)
+  ports: Record<string, WebPortSetting> // "<server id or task name in lower case>/<port>"
+}
+
+export function defaultWeb (): WebConfig {
+  return { enabled: true, publicUrl: '', ports: {} }
+}
+
 export interface ExtraPriority extends PriorityConfig {
   tmux: string
   name: string
@@ -249,6 +273,7 @@ export interface PanelConfig {
   setup?: SetupState
   mcp: { enabled: boolean } // MCP server at /mcp (tokens and their permissions are in the database)
   backups: BackupConfig
+  web: WebConfig
   agent?: { sdkApi: string } // only on a node agent (CRAFTDECK_ROLE=agent): set by the panel
   integrations: {
   }
@@ -296,6 +321,7 @@ function defaults (): PanelConfig {
     updates: defaultUpdates(),
     mcp: { enabled: false },
     backups: defaultBackups(),
+    web: defaultWeb(),
     integrations: {},
     network: { defaultStopWarningSeconds: 60, newServerBaseDir: homedir(), portRangeStart: 25566 }
   }
@@ -350,6 +376,7 @@ export function getConfig (): PanelConfig {
     cloud: { ...d.cloud, ...(raw.cloud || {}) },
     updates: { ...d.updates, ...(raw.updates || {}) },
     mcp: { ...d.mcp, ...(raw.mcp || {}) },
+    web: { ...d.web, ...(raw.web || {}), ports: raw.web?.ports || {} },
     backups: {
       ...d.backups,
       ...(raw.backups || {}),

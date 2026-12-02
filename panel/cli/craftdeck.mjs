@@ -187,6 +187,9 @@ const HELP = `craftdeck – manage the Minecraft network (panel CLI, talks to ${
   cloud template world <group/name> <world.zip> [--name world]       world upload with level.dat/version check
   cloud template download <group/name> <out.zip> [--path P] | rm <group/name> <path> | mkdir <group/name> <path>
   cloud template modrinth <group/name> <project> [--version ID] [--mc 26.3]
+  web [list] | show <server>               web pages of the servers (maps, statistics …): ports, HTTP, who may open them, addresses (docs/web.md)
+  web set <server> <port> panel|password|public|off|default [--for task] [--password P]
+                                           who may open a page (password: --password or stdin; --for task: all services of its task)
   mcp status | on | off                    MCP server at /mcp for AI assistants (docs/mcp.md): on/off, endpoints, tokens
   mcp permissions                          what a token can be allowed: permission ids, risk, limits, tools
   mcp token list | show <token>            <token> = name or id
@@ -341,6 +344,7 @@ async function main () {
     case 'perms': case 'permissions': return permsCmd(c, r)
     case 'proxy': return proxyCmd(c, r)
     case 'mcp': return mcpCmd(c, r)
+    case 'web': return webCmd(c, r)
     case 'backup': case 'backups': return backupCmd(c, r)
     case 'routes': return out(await get('/routes'), rs => rs.forEach(x => console.log(`${x.method.padEnd(6)} ${x.path.padEnd(52)} ${x.summary}`)))
   }
@@ -954,6 +958,53 @@ function printSecret (t, endpoints) {
   console.log(`token for "${t.name}" (shown only once):\n\n  ${t.secret}\n`)
   console.log(`${t.tools.length} tools: ${t.tools.join(', ')}\n`)
   console.log(`Claude Code:\n  claude mcp add --transport http craftdeck ${url} --header "Authorization: Bearer ${t.secret}"`)
+}
+
+// ---------------------------------------------------------------- web pages
+
+function webBase (d) {
+  if (d.publicUrl) return d.publicUrl
+  let host = '127.0.0.1'
+  try { host = new URL(BASE).hostname } catch {}
+  return `http://${host.includes(':') && !host.startsWith('[') ? `[${host}]` : host}:${d.port}`
+}
+
+function webRows (d, v) {
+  const base = webBase(d)
+  return v.ports.map(p => ({ server: v.server, port: p.port, http: p.http ? 'yes' : 'no', access: p.auth + (p.auth === 'password' && !p.hasPassword ? ' (no password!)' : ''), from: p.from, url: `${base}${v.path}${p.port}/` }))
+}
+
+async function webCmd (c, r) {
+  switch (c) {
+    case undefined: case 'list': return out(await get('/webs'), d => {
+      console.log(`web port ${d.port}: ${d.enabled ? (d.listening.length ? `listening on ${d.listening.join(', ')}` : 'not open (port in use?)') : 'off'}${d.publicUrl ? ` · public address ${d.publicUrl}` : ''}`)
+      const rows = d.servers.flatMap(v => webRows(d, v))
+      if (rows.length) table(rows, ['server', 'port', 'http', 'access', 'from', 'url'])
+      else console.log('no server listens on a web port right now')
+      for (const v of d.servers.filter(x => !x.known)) console.log(`${v.server}: ports unknown (node not connected or its agent needs an update)`)
+    })
+    case 'show': {
+      const d = await get(P`/servers/${need(r[0], 'server id')}/web`)
+      return out(d, d => {
+        if (!d.known) return console.log('ports unknown: the node is not connected or its agent needs an update')
+        if (!d.running) console.log(`${d.server} is not running`)
+        if (d.ports.length) table(webRows(d, d), ['port', 'http', 'access', 'from', 'url'])
+        else if (d.running) console.log('no other port than the game/RCON port')
+        if (d.taskPath) console.log(`task address (first running service of ${d.task}): ${webBase(d)}${d.taskPath}<port>/`)
+        for (const x of d.saved) console.log(`saved for port ${x.port} (not open now): ${x.auth}${x.from === 'task' ? ' (task)' : ''}`)
+      })
+    }
+    case 'set': {
+      const [id, port, auth] = r
+      need(id, 'server id'); need(port, 'port')
+      if (!['panel', 'password', 'public', 'off', 'default'].includes(auth)) die('access: panel|password|public|off|default')
+      const b = { auth, for: flags.for === 'task' ? 'task' : 'server' }
+      if (auth === 'password') b.password = typeof flags.password === 'string' ? flags.password : (process.stdin.isTTY ? '' : readFileSync(0, 'utf8').trim())
+      const v = await put(P`/servers/${id}/web/${port}`, b)
+      return out(v, v => { const p = v.ports.find(x => String(x.port) === String(port)); console.log(`port ${port} of ${id}: ${p ? p.auth : auth}${p && !p.http ? ' (no HTTP answer right now)' : ''}`) })
+    }
+  }
+  die('web list | show <server> | set <server> <port> panel|password|public|off|default [--for task]')
 }
 
 async function mcpCmd (c, r) {
