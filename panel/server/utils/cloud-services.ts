@@ -49,8 +49,17 @@ function freePort (range: [number, number], used: Set<number>): number {
   throw new Error(`no free port in ${range[0]}–${range[1]}`)
 }
 
+/** Services being prepared per task, and the ids they took – a second prepare (manager, restart, API) never gets the same. */
+const preparing = new Map<string, number>()
+const reservedIds = new Set<string>()
+
+/** How many services of a task are being prepared right now (they count against maxServices and minServices). */
+export function preparingFor (task: string): number {
+  return preparing.get(task) || 0
+}
+
 function nextId (task: TaskEntry): { id: string; index: number } {
-  const taken = new Set(getConfig().servers.map(s => s.id))
+  const taken = new Set([...getConfig().servers.map(s => s.id), ...reservedIds])
   const base = task.name.toLowerCase()
   for (let i = 1; i < 1000; i++) if (!taken.has(`${base}-${i}`)) return { id: `${base}-${i}`, index: i }
   throw new Error('too many services')
@@ -178,12 +187,33 @@ export function installServerJar (dir: string, jar: CachedJar, copy = false): vo
 
 /** Creates a new service of a task: id, ports and folder (here or on a remote node), then registers it. */
 export async function prepareService (task: TaskEntry, job: Job): Promise<ServerEntry> {
+  // counted before the first await: the cloud manager does not start another one for this task meanwhile
+  preparing.set(task.name, preparingFor(task.name) + 1)
+  try {
+    return await prepareNew(task, job)
+  } finally {
+    const n = preparingFor(task.name) - 1
+    if (n > 0) preparing.set(task.name, n)
+    else preparing.delete(task.name)
+  }
+}
+
+/** Adds a new service to the registry – never a second one with the same id. */
+function register (entry: ServerEntry): void {
+  updateConfig((c) => {
+    if (c.servers.some(x => x.id === entry.id)) throw new Error(`a server with the id ${entry.id} exists already`)
+    c.servers.push(entry)
+  })
+}
+
+async function prepareNew (task: TaskEntry, job: Job): Promise<ServerEntry> {
   if (isProxyType(task.type)) throw new Error('The proxy is a static task with an existing folder – start its service instead')
   const sw = software(task.type)
   if (task.staticDir) throw new Error(`Task ${task.name} uses the existing folder ${task.staticDir} – start its service instead`)
   const node = getNode(task.node)
   if (node.remote) await refreshNode(node, true) // fresh ports of that machine (throws when it is not reachable)
   const { id, index } = nextId(task)
+  reservedIds.add(id)
   const name = `${task.displayName || task.name}-${index}`
   const dynamic = !task.static
   const dir = dynamic ? join(serviceDirBase(node, true), `${id}-${randomBytes(3).toString('hex')}`) : join(serviceDirBase(node, false), id)
@@ -213,12 +243,12 @@ export async function prepareService (task: TaskEntry, job: Job): Promise<Server
     if (node.remote) {
       // templates to the node first, then the agent builds the folder (it downloads the server jar itself)
       await syncTemplates(node, [...groups.flatMap(g => g.templates), ...task.templates], job)
-      updateConfig(c => { c.servers.push(entry) })
+      register(entry)
       registered = true
       await agentJob(node, `/agent/services/${encodeURIComponent(id)}/build`, {}, job)
     } else {
       await buildServiceDir(entry, task, job)
-      updateConfig(c => { c.servers.push(entry) })
+      register(entry)
       registered = true
       provisionService(entry)
     }
@@ -236,6 +266,7 @@ export async function prepareService (task: TaskEntry, job: Job): Promise<Server
     throw e
   } finally {
     serviceOps.delete(id)
+    reservedIds.delete(id)
     reserved.delete(port); reserved.delete(rconPort)
   }
 }

@@ -114,7 +114,8 @@ async function tick (): Promise<void> {
       if (task.static || isProxyType(task.type) || task.enabled === false) continue
       const tn = c.cloud.nodes.find(n => n.id === task.node)
       if (tn?.remote && !nodeOnline(tn.id)) continue // its node is not reachable
-      if ((startBlockedUntil.get(task.name) || 0) > Date.now() || launching.has(task.name)) continue
+      // a service of the task being prepared (by the manager, a restart, the API) – decide again when it is registered
+      if ((startBlockedUntil.get(task.name) || 0) > Date.now() || launching.has(task.name) || preparingFor(task.name) > 0) continue
       const mine = getConfig().servers.filter(s => s.task === task.name)
       if (mine.some(s => serviceOps.has(s.id) || serviceState(s) === 'prepared' || serviceState(s) === 'starting')) continue
       const active = mine.filter(s => s.desired === 'running')

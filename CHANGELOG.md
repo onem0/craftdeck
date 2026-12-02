@@ -74,6 +74,12 @@ All notable changes to this project are documented here. The format follows [Kee
 - Remote nodes: LuckPerms on a node got the database address of the panel machine when the credentials file sets
   `LUCKPERMS_DATA_ADDRESS` (as the one of `setup-luckperms-db.sh` does) – players were kicked with "A database error
   occurred whilst loading permissions data". On a node the tunnel address now always wins.
+- Restarting a dynamic service of a task with `minServices` could register two services with the same id: while the
+  replacement was being prepared, the cloud manager started one more and both took the first free id (likely on a
+  remote node, where preparing takes longer). Ids are now reserved while a service is prepared, the manager starts
+  nothing for a task with a service being prepared, and such services count against `maxServices`.
+- Removing a service of a remote node from its server page was refused; it now stops the service and deletes it like
+  the cloud does (dynamic: folder removed, static: folder archived on the node).
 
 ### Security
 - Remote nodes: RCON listened on all interfaces of a node whose services bind to a public address (Minecraft binds RCON

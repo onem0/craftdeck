@@ -170,7 +170,23 @@ export function removeServer (id: string, confirm: string, who: Actor): Job {
   const s = getServer(id)
   if (confirm !== id) throw createError({ statusCode: 400, statusMessage: 'Type the server id to confirm' })
   if (isProxyType(s.type)) throw createError({ statusCode: 400, statusMessage: 'The proxy cannot be removed here' })
-  localDir(s, 'removing it as a server (delete the service in the cloud instead)')
+  const rn = remoteNodeOf(s)
+  if (rn) {
+    // a service on a remote node: stop it, then delete it like the cloud does (dynamic: folder removed, static: folder
+    // archived on the node) – the manager leaves it alone meanwhile
+    return startJob('server.remove', id, who, async (job) => {
+      serviceOps.add(s.id)
+      try {
+        await stopServer(s, job, {})
+        await deleteService(getServer(s.id), job)
+      } finally {
+        serviceOps.delete(s.id)
+      }
+      const task = s.task ? cloud().tasks.find(t => t.name === s.task) : undefined
+      if (task && task.minServices > 0 && task.enabled !== false) jobLog(job, `task ${task.name} keeps ${task.minServices} service(s) running – the cloud starts a fresh one; set its minServices to 0 to stop that`)
+      return { node: rn.id }
+    })
+  }
   return startJob('server.remove', id, who, async (job) => {
     await stopServer(s, job, {})
     const proxy = proxyServer()

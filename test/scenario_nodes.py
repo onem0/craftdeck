@@ -243,6 +243,18 @@ try:
     start_panel()
     check("panel restarted: node online again, same process", wait(lambda: services()[sid]["state"] == "running" and services()[sid]["pid"] == pid, 60, 2), services().get(sid))
 
+    # ---- restart of a dynamic service while the task keeps one running: the manager must not start a second one
+    #      with the same id while the replacement is being prepared
+    api("PUT", "/cloud/tasks/Game", {"minServices": 1})
+    r = job(api("POST", f"/cloud/services/{sid}/restart", {"warnSeconds": 0}))
+    check("restart replaces the service", r["state"] == "done" and (r.get("result") or {}).get("replacedBy"), r.get("error"))
+    time.sleep(15)
+    mine = [x for x in api("GET", "/cloud")["services"] if x["task"] == "Game"]
+    check("restart with minServices 1: one service, no id twice", len(mine) == 1 and mine[0]["state"] == "running", [(x["id"], x["state"], x["dir"]) for x in mine])
+    api("PUT", "/cloud/tasks/Game", {"minServices": 0})
+    sid = mine[0]["id"] if mine else sid
+    s = services().get(sid, s)
+
     # ---- stop with a deployment
     api("PUT", f"/servers/{sid}/file", {"path": "readme.txt", "content": "deployed back\n"})
     r = job(api("POST", f"/cloud/services/{sid}/stop", {"warnSeconds": 0}))
@@ -250,6 +262,13 @@ try:
     saved = f"{HEAD}/templates/games/saved/readme.txt"
     check("deployment back in the panel's template", os.path.exists(saved) and open(saved).read() == "deployed back\n")
     check("service folder deleted on the node", wait(lambda: not os.path.exists(s["dir"]) and sid not in services(), 30, 2))
+
+    # ---- remove a service of the node from its server page (stop, then delete like the cloud does)
+    r = job(api("POST", "/cloud/tasks/Game/launch"))
+    sid2 = (r.get("result") or {}).get("id")
+    d2 = services().get(sid2, {}).get("dir", "")
+    r = job(api("DELETE", f"/servers/{sid2}", {"confirm": sid2}))
+    check("remove a node service from its server page", r["state"] == "done" and sid2 not in services() and d2 and not os.path.exists(d2), r.get("error") or r["log"][-2:])
 
     # ---- remove the node
     api("DELETE", "/cloud/tasks/Game")

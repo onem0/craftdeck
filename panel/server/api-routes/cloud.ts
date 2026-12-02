@@ -155,7 +155,7 @@ export function registerCloudRoutes (): void {
       if (!s) throw createError({ statusCode: 404, statusMessage: 'the static service of this task is not registered' })
       return startJob('service.start', s.id, actorOf(event), job => startService(s, job))
     }
-    const count = servicesOf(t.name).filter(s => s.desired === 'running').length
+    const count = servicesOf(t.name).filter(s => s.desired === 'running').length + preparingFor(t.name)
     if (count >= t.maxServices) throw createError({ statusCode: 409, statusMessage: `${t.name} already has ${count} of max ${t.maxServices} services` })
     const fit = fitsBudget(t)
     if (!fit.ok) throw createError({ statusCode: 409, statusMessage: fit.reason! })

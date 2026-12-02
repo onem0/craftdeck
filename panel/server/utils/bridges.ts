@@ -127,7 +127,7 @@ export async function rollingReplace (taskName: string, job: Job, warnSeconds?: 
   jobLog(job, `${task.name}: ${list.length} service(s) to replace – ${list.map(x => `${x.s.id} (${x.b.players} players)`).join(', ')}`)
   for (const { s } of list) {
     const running = servicesOf(task.name).filter(x => x.desired === 'running')
-    if (running.length < task.maxServices && fitsBudget(task).ok) {
+    if (running.length + preparingFor(task.name) < task.maxServices && fitsBudget(task).ok) {
       const n = await prepareService(task, job)
       await startService(n, job)
       jobLog(job, `${n.id} started (new bridge) – replacing ${s.id}`)
