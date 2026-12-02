@@ -61,6 +61,26 @@ expect "rules enable" "\"enabled\": true" $CD rules enable "$RID"
 expect "rules disable" "\"enabled\": false" $CD rules disable "$RID"
 t "rules delete" $CD rules delete "$RID"
 
+echo "--- backups (a local target in a temp folder, a plan with the configs of $PAPER)"
+BKDIR=$(mktemp -d /var/tmp/cli-backup-XXXXXX)
+expect "backup target add" "done" $CD backup target add clitest-bk --type local --path "$BKDIR/target" --name "CLI test target"
+expect "backup target test" "writing, reading" $CD backup target test clitest-bk
+expect "backup plan add" "plan clitest-bk created" $CD backup plan add "CLI test plan" --id clitest-bk --source "server:$PAPER" --target clitest-bk --include @configs --manual --keep last=2
+expect "backup plan set" "saved" $CD backup plan set clitest-bk --keep last=3,daily=7
+expect "backup run (save-off while it runs)" "done" $CD backup run clitest-bk
+expect "backup list" "restic" $CD backup list --source "server:$PAPER" --target clitest-bk
+SNAP=$($CD backup list --source "server:$PAPER" --target clitest-bk --json | json 'd[0]["id"]')
+expect "backup files" "server.properties" $CD backup files clitest-bk "$SNAP"
+expect "backup download" "✔" $CD backup download clitest-bk "$SNAP" --path server.properties --out "$BKDIR/dl.zip"
+expect "backup runs" "clitest-bk" $CD backup runs --plan clitest-bk
+expect "backup kit" "kit written" $CD backup kit clitest-bk --out "$BKDIR/kit.json"
+expect "backup kit-done" "stored" $CD backup kit-done clitest-bk
+expect "backup status" "CLI test plan" $CD backup
+expect "backup plan disable" "disabled" $CD backup plan disable clitest-bk
+t "backup plan remove" $CD backup plan remove clitest-bk
+t "backup target remove" $CD backup target remove clitest-bk
+rm -rf "$BKDIR"
+
 echo "--- MCP: switch and tokens (created and removed again; the switch is restored)"
 MCP_WAS=$($CD mcp status --json | json 'd["enabled"]')
 expect "mcp permissions" "player.whitelist.add" $CD mcp permissions

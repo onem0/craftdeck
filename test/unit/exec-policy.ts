@@ -15,7 +15,11 @@ const cases: [string[], boolean][] = [
   [['proxy', 'icon', 'add', '/etc/shadow'], false], [['proxy', 'icon', 'add', 'x.png', '--name', 'x'], false], [['proxy', 'icons'], true],
   [['proxy', 'icon', 'rm', '0123456789abcdef0123456789abcdef'], true], [['proxy', 'set', 'motd.enabled=true'], true], [['proxy'], true],
   [['proxy', 'icon', 'rm', '../../mcp/tokens/x'], false], [['proxy', 'icon', 'delete', '..%2F..%2Fsettings'], false],
-  [['proxy', 'icon', 'rename', '../../settings', 'x'], false], [['proxy', 'icon', 'rename', '0123456789abcdef0123456789abcdef', 'logo'], true]
+  [['proxy', 'icon', 'rename', '../../settings', 'x'], false], [['proxy', 'icon', 'rename', '0123456789abcdef0123456789abcdef', 'logo'], true],
+  [['backup'], true], [['backups', 'list', '--source', 'server:main'], true], [['backup', 'run', 'nightly'], true], [['backup', 'runs'], true], [['backup', 'plans'], true],
+  [['backup', 'restore', 'nas', 'abc'], false], [['backup', 'download', 'nas', 'abc', '--out', '/tmp/x'], false], [['backup', 'kit', 'nas'], false],
+  [['backup', 'kit', 'import', '/tmp/kit.json'], false], [['backup', 'target', 'add', 'x', '--type', 'local', '--path', '/'], false], [['backup', 'plan', 'remove', 'nightly'], false],
+  [['backup', 'safety', 'off'], false], [['backup', 'seed'], false]
 ]
 let bad = 0
 for (const [a, ok] of cases) {

@@ -4,7 +4,7 @@
 // home paths or host names end up in the repository. The host name of the panel machine is replaced automatically
 // (HOST_ALIAS, default "node1"). Player names have to be passed in SANITIZE.
 //
-//   PLAYWRIGHT=… SANITIZE='[["some-player","Steve"]]' node test/screenshots.mjs [http://127.0.0.1:8421] [docs/screenshots]
+//   PLAYWRIGHT=… [CHROMIUM=<browser binary>] SANITIZE='[["some-player","Steve"]]' node test/screenshots.mjs [http://127.0.0.1:8421] [docs/screenshots]
 //
 // Env: SERVER (Paper server for the console/properties/plugin shots, default main), MODULE (default bridge),
 //      TEMPLATE (default lobby/clean). The automation shot creates a few demo rules through the API, shows only
@@ -47,7 +47,7 @@ async function sanitize (page) {
   }, rules)
 }
 
-const browser = await chromium.launch()
+const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {})
 { // the host name of the panel machine never goes into a screenshot
   const ctx = await browser.newContext()
   const page = await ctx.newPage()
@@ -144,5 +144,7 @@ try {
     await ctx.close()
   }
 }
+// the "no proxy" banner of a test panel without a proxy is not part of the picture
+await shoot('backups', '/backups?tab=plans', { before: p => p.evaluate(() => { [...document.querySelectorAll('.fixed')].filter(el => /No proxy configured/.test(el.textContent || '')).sort((a, b) => (a.textContent || '').length - (b.textContent || '').length)[0]?.remove() }) })
 await shoot('mobile-dashboard', '/', { width: 390, height: 844 })
 await browser.close()
