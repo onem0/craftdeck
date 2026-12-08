@@ -108,6 +108,19 @@ All notable changes to this project are documented here. The format follows [Kee
   replacement was being prepared, the cloud manager started one more and both took the first free id (likely on a
   remote node, where preparing takes longer). Ids are now reserved while a service is prepared, the manager starts
   nothing for a task with a service being prepared, and such services count against `maxServices`.
+- **`craftdeck send` (API `POST /players/:uuid/send`, `/cloud exec send`, MCP `send_player`) reports errors.** It
+  answered `{"ok": true}` as soon as the request was queued for the proxy, also for targets the proxy does not know.
+  The panel now asks the proxy bridge (`player.send`) and waits for the result: an unknown or stopped target, a denied
+  or refused connection or no answer within 10 s is an error (HTTP 422 with the reason; `/sdk/send` answers
+  `{ok: false, message}`). The player sees why, as before: a guard's reason, "unreachable", or the reason of the server
+  that refused them (new message `messages.refused` of the proxy bridge). A proxy bridge from before this change still
+  sends the old way, without confirmation (`confirmed: false`, with a hint to update the bridge), until the proxy is
+  restarted with the new bridge.
+- **SDK: requests of the node no longer wait for each other.** Requests of the panel to a service (`perms.*` on the
+  proxy, `player.send`) ran on the SDK's two stream threads, one of which holds the event stream – a slow request held
+  up the next one, the status push and its own answer. They run on their own thread now (still one after another;
+  `player.send` waits without holding it), and `Craftdeck.sendPlayer` for a player on another proxy no longer waits on
+  the proxy that asks.
 - Removing a service of a remote node from its server page was refused; it now stops the service and deletes it like
   the cloud does (dynamic: folder removed, static: folder archived on the node).
 - Deleting a group or a track on the *Permissions* page did nothing ("confirm is not a function" in the browser

@@ -70,6 +70,15 @@ public final class SdkRuntime implements Craftdeck {
         t.setDaemon(true);
         return t;
     });
+    // requests of the node ("perms.*", "player.send" …) and their answers: an own thread, so a request never holds up the
+    // stream, the status push or a post that is waiting for the node, and its answer is never queued behind them. One
+    // thread: handlers run one after another as before (perms changes in order); one that waits for something
+    // (player.send) is async and does not hold it.
+    private final java.util.concurrent.ExecutorService requestExec = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "craftdeck-request");
+        t.setDaemon(true);
+        return t;
+    });
     private final String api, token;
     private volatile String serviceName, task;
     private volatile List<String> groups = List.of();
@@ -84,7 +93,7 @@ public final class SdkRuntime implements Craftdeck {
     private final Map<String, ModuleImpl> modules = new ConcurrentHashMap<>();
     private final Map<String, Supplier<String>> localPlaceholders = new ConcurrentHashMap<>();
     private volatile Map<String, String> remotePlaceholders = Map.of();
-    private final Map<String, Function<Map<String, Object>, Map<String, Object>>> requestHandlers = new ConcurrentHashMap<>();
+    private final Map<String, Function<Map<String, Object>, CompletableFuture<Map<String, Object>>>> requestHandlers = new ConcurrentHashMap<>();
     private static final java.util.regex.Pattern PLACEHOLDER = java.util.regex.Pattern.compile("[a-z0-9_]{1,48}");
     private volatile InputStream stream;
 
@@ -143,6 +152,7 @@ public final class SdkRuntime implements Craftdeck {
         }
         exec.shutdownNow();
         adminExec.shutdownNow();
+        requestExec.shutdownNow();
         saveCache();
         Craftdeck.Holder.set(null);
     }
@@ -291,30 +301,52 @@ public final class SdkRuntime implements Craftdeck {
     }
 
     /**
-     * Internal (bridges only): handles a request of the node ("op") and answers it. The handler runs on an SDK thread,
-     * not on the main thread; it returns {ok, message, data}.
+     * Internal (bridges only): handles a request of the node ("op") and answers it. The handler runs on the request
+     * thread of the SDK (one request after another), not on the main thread; it returns {ok, message, data}.
      */
     public void handle(String op, Function<Map<String, Object>, Map<String, Object>> handler) {
+        requestHandlers.put(op, params -> CompletableFuture.completedFuture(handler.apply(params)));
+    }
+
+    /**
+     * Internal (bridges only): like {@link #handle}, for a handler that waits for something (a connection, a backend):
+     * it returns at once and completes the future with {ok, message, data} later, without holding the request thread.
+     */
+    public void handleAsync(String op, Function<Map<String, Object>, CompletableFuture<Map<String, Object>>> handler) {
         requestHandlers.put(op, handler);
     }
 
     private void handleRequest(String id, String op, Map<String, Object> params) {
         if (id == null) return;
-        exec.execute(() -> {
-            Map<String, Object> body = new LinkedHashMap<>();
-            Function<Map<String, Object>, Map<String, Object>> h = requestHandlers.get(op);
+        requestExec.execute(() -> {
+            Function<Map<String, Object>, CompletableFuture<Map<String, Object>>> h = requestHandlers.get(op);
+            CompletableFuture<Map<String, Object>> f;
             try {
-                if (h == null) { body.put("ok", false); body.put("message", "unsupported here: " + op); }
-                else body.putAll(h.apply(params));
+                f = h == null ? CompletableFuture.completedFuture(Map.of("ok", false, "message", "unsupported here: " + op)) : h.apply(params);
             } catch (RuntimeException e) {
-                body.put("ok", false);
-                body.put("message", "error: " + e.getMessage());
+                f = CompletableFuture.failedFuture(e);
             }
-            body.putIfAbsent("ok", true);
-            body.putIfAbsent("message", "");
-            body.putIfAbsent("data", Map.of());
-            postAsync("/sdk/actions/" + id, body);
+            if (f == null) f = CompletableFuture.completedFuture(Map.of());
+            f.whenCompleteAsync((r, e) -> answer(id, r, e), requestExec);
         });
+    }
+
+    /** Posts the answer to a request of the node (on the request thread, never queued behind other posts). */
+    private void answer(String id, Map<String, Object> r, Throwable e) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (e != null) {
+            Throwable c = e instanceof java.util.concurrent.CompletionException && e.getCause() != null ? e.getCause() : e;
+            body.put("ok", false);
+            body.put("message", "error: " + c.getMessage());
+        } else if (r != null) body.putAll(r);
+        body.putIfAbsent("ok", true);
+        body.putIfAbsent("message", "");
+        body.putIfAbsent("data", Map.of());
+        try {
+            post("/sdk/actions/" + id, body, 10);
+        } catch (Exception ignored) {
+            // node gone: it answers the request itself after its timeout
+        }
     }
 
     @Override
@@ -546,7 +578,14 @@ public final class SdkRuntime implements Craftdeck {
         CompletableFuture<Boolean> local = platform.sendPlayerLocal(player, target);
         if (local != null) return local;
         if (!connected) return CompletableFuture.completedFuture(false);
-        return postAsync("/sdk/send", Map.of("uuid", player.toString(), "target", target)).thenApply(r -> Boolean.TRUE.equals(r.get("ok")));
+        // the node waits for the proxy that has the player (up to 15 s): not on the stream threads, longer than that
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return Boolean.TRUE.equals(post("/sdk/send", Map.of("uuid", player.toString(), "target", target), 20).get("ok"));
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        }, adminExec);
     }
 
     @Override
