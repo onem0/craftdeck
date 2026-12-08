@@ -92,6 +92,11 @@ All notable changes to this project are documented here. The format follows [Kee
   nothing for a task with a service being prepared, and such services count against `maxServices`.
 - Removing a service of a remote node from its server page was refused; it now stops the service and deletes it like
   the cloud does (dynamic: folder removed, static: folder archived on the node).
+- Deleting a group or a track on the *Permissions* page did nothing ("confirm is not a function" in the browser
+  console, no request): the delete buttons called `confirm()` in the Vue template, where names resolve on the
+  component, not on `window`. The confirmation now runs in the page's script like everywhere else in the panel. A
+  new unit test compiles every template of the panel and fails when one calls a browser global (`confirm`, `alert`,
+  `window` …).
 
 ### Security
 - Remote nodes: RCON listened on all interfaces of a node whose services bind to a public address (Minecraft binds RCON
