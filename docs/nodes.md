@@ -76,8 +76,8 @@ prepared and run there; everything else is the same as on the panel machine:
 - [web pages](web.md) of the services (maps, statistics …) through the panel's web port – the agent connects to them on
   the node, no port of the node has to be opened,
 - the proxy registers the services of the node – dynamic ones, and static ones once the proxy runs the current
-  bridge (**Updates** page; like the services of the panel machine – a server that is already in `velocity.toml` is not
-  registered a second time),
+  bridge (**Updates** page; like the services of the panel machine – a server that is already in `velocity.toml` under
+  its name is not registered a second time),
 - [backups](backups.md) of static services: to S3, SMB, SFTP and WebDAV the node writes directly (the agent gets the
   target's credentials for one run only); for local folders and cloud drives the panel copies the service into a
   mirror first. Restores the same way. Backups need `bzip2` on the node (installed with the packages when the

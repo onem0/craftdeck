@@ -4,6 +4,7 @@
 //   java -cp "dist/craftdeck-bridge-velocity-1.0.0.jar:.cache/velocity.jar" test/unit/ServiceSyncTest.java
 import dev.craftdeck.bridge.velocity.ServiceSync;
 import dev.craftdeck.sdk.ServiceInfo;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -146,7 +147,36 @@ public class ServiceSyncTest {
         ServiceSync.Register rr = rp.register().stream().filter(x -> x.name().equals("farm-1")).findFirst().orElseThrow();
         check("remote service gets the node's address, not the local one with the same port", rr.address().getHostString().equals("10.0.0.2") && rr.address().getPort() == 30001, rr.address());
         rp = ServiceSync.plan(List.of(farm), Map.of("farm", addr("10.0.0.2", 30001)), Set.of());
-        check("remote service in velocity.toml under another name is not registered twice", names(rp).isEmpty() && rp.skipped().containsKey("farm-1"), rp);
+        check("remote service in velocity.toml under another name: registered by its name as before", names(rp).equals(List.of("farm-1")) && rp.skipped().isEmpty(), rp);
+        rp = ServiceSync.plan(List.of(farm), Map.of("farm-1", addr("10.0.0.2", 30001)), Set.of());
+        check("remote service in velocity.toml under its own name: not registered twice", names(rp).isEmpty() && rp.skipped().containsKey("farm-1"), rp);
+
+        // review: a dynamic service is registered even when an old velocity.toml entry has its address
+        // (Velocity's default velocity.toml: lobby = 127.0.0.1:30066, inside the default port range)
+        Map<String, InetSocketAddress> defaults = Map.of("lobby", addr("127.0.0.1", 30066), "factions", addr("127.0.0.1", 30067), "minigames", addr("127.0.0.1", 30068));
+        ServiceSync.Plan dyn = ServiceSync.plan(List.of(svc("bedwars-1", "Bedwars", "paper", true, "running", "127.0.0.1", 30066)), defaults, Set.of(), Set.of());
+        check("dynamic service on the port of a velocity.toml entry: registered", names(dyn).equals(List.of("bedwars-1")) && dyn.skipped().isEmpty(), dyn);
+        ServiceSync.Plan dynRemote = ServiceSync.plan(List.of(remote("bedwars-2", "Bedwars", true, "running", "node-b", "10.0.0.2", 30066)), Map.of("old", addr("10.0.0.2", 30066)), Set.of(), Set.of());
+        check("dynamic service of a remote node with the address of a velocity.toml entry: registered", names(dynRemote).equals(List.of("bedwars-2")), dynRemote);
+        ServiceSync.Plan stat = ServiceSync.plan(List.of(svc("smp-1", "smp", "paper", false, "running", "127.0.0.1", 30066)), defaults, Set.of(), Set.of());
+        check("static service with the address of a velocity.toml entry: not twice", stat.register().isEmpty() && stat.skipped().get("smp-1").reason().contains("lobby"), stat);
+
+        // review: the machine's own LAN address in velocity.toml is the same server as 127.0.0.1
+        InetAddress lan = addr("192.168.1.5", 1).getAddress();
+        ServiceSync.Plan viaLan = ServiceSync.plan(network, Map.of("survival", addr("192.168.1.5", 30001)), Set.of(), Set.of(lan));
+        check("velocity.toml survival = LAN address of this machine: smp-1 not registered twice", !names(viaLan).contains("smp-1") && viaLan.skipped().get("smp-1").reason().contains("survival"), viaLan);
+        ServiceSync.Plan otherLan = ServiceSync.plan(network, Map.of("survival", addr("192.168.1.6", 30001)), Set.of(), Set.of(lan));
+        check("velocity.toml survival = another machine in the LAN: smp-1 registered", names(otherLan).contains("smp-1"), otherLan);
+        ServiceSync.Plan lanService = ServiceSync.plan(List.of(svc("smp-1", "smp", "paper", false, "running", "192.168.1.5", 30001)), Map.of("survival", addr("127.0.0.1", 30001)), Set.of(), Set.of(lan));
+        check("service at the LAN address, velocity.toml at 127.0.0.1: not twice", lanService.register().isEmpty(), lanService);
+        check("sameAddress LAN address of this machine / loopback", ServiceSync.sameAddress(addr("192.168.1.5", 1), addr("127.0.0.1", 1), Set.of(lan)), null);
+        check("sameAddress LAN address without knowing it is local: different", !ServiceSync.sameAddress(addr("192.168.1.5", 1), addr("127.0.0.1", 1), Set.of()), null);
+        check("localAddresses() can be read", ServiceSync.localAddresses() != null, null);
+
+        // a server the bridge registered keeps its exact address: moved from 127.0.0.1 to the LAN address -> replaced
+        Map<String, InetSocketAddress> mineAt = new LinkedHashMap<>(Map.of("smp-1", addr("127.0.0.1", 30001)));
+        ServiceSync.Plan moveLan = ServiceSync.plan(List.of(svc("smp-1", "smp", "paper", false, "running", "192.168.1.5", 30001)), mineAt, Set.of("smp-1"), Set.of(lan));
+        check("own registration with another host text: replaced", moveLan.register().size() == 1 && moveLan.register().get(0).replace(), moveLan);
         rp = ServiceSync.plan(List.of(remote("farm-1", "farm", false, "unreachable", "node-b", "10.0.0.2", 30001)), Map.of("farm-1", addr("10.0.0.2", 30001)), Set.of("farm-1"));
         check("service of an unreachable node is unregistered", rp.unregister().contains("farm-1"), rp);
 

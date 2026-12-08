@@ -3,8 +3,11 @@ package dev.craftdeck.bridge.velocity;
 import dev.craftdeck.sdk.ServiceInfo;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,8 +21,12 @@ import java.util.TreeMap;
  * <p>
  * Every running service that sits behind the proxy (Paper, Purpur, Folia, Fabric – not vanilla, not the proxy) is
  * registered, dynamic and static alike. A server the proxy already knows from elsewhere (velocity.toml, another
- * plugin) is never registered a second time – neither under its name nor under another name with the same address –
- * and never changed or removed.
+ * plugin) under the same name is never registered a second time and never changed or removed.
+ * <p>
+ * A static service of this machine that velocity.toml lists under another name with the same address is not
+ * registered a second time either (before, the bridge left all of them to velocity.toml). Dynamic services and
+ * services of remote nodes are registered as before, whatever velocity.toml lists: the bridge finds services by name
+ * (fallback, /hub, service: sends), and a dynamic service may get a port that an old velocity.toml entry still names.
  */
 public final class ServiceSync {
 
@@ -46,6 +53,12 @@ public final class ServiceSync {
      * @param registered names the bridge registered itself
      */
     public static Plan plan(Collection<ServiceInfo> services, Map<String, InetSocketAddress> current, Set<String> registered) {
+        return plan(services, current, registered, localAddresses());
+    }
+
+    /** @param local the addresses of this machine (besides loopback): they reach the same servers as 127.0.0.1 */
+    public static Plan plan(Collection<ServiceInfo> services, Map<String, InetSocketAddress> current, Set<String> registered,
+                            Set<InetAddress> local) {
         // Velocity looks server names up without case
         Map<String, InetSocketAddress> known = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         known.putAll(current);
@@ -63,8 +76,8 @@ public final class ServiceSync {
             boolean mine = ours.contains(name.toLowerCase(Locale.ROOT));
             if (cur != null) {
                 if (mine) {
-                    if (!sameAddress(cur, addr)) register.add(new Register(name, addr, s.group(), true));
-                } else if (sameAddress(cur, addr)) {
+                    if (!exact(cur, addr)) register.add(new Register(name, addr, s.group(), true));
+                } else if (sameAddress(cur, addr, local)) {
                     skipped.put(name, new Skip("in velocity.toml", false));
                 } else {
                     skipped.put(name, new Skip("the proxy knows a server " + name + " with another address (" + text(cur)
@@ -72,14 +85,8 @@ public final class ServiceSync {
                 }
                 continue;
             }
-            String other = null;
-            for (Map.Entry<String, InetSocketAddress> e : known.entrySet()) {
-                if (ours.contains(e.getKey().toLowerCase(Locale.ROOT))) continue;
-                if (sameAddress(e.getValue(), addr)) {
-                    other = e.getKey();
-                    break;
-                }
-            }
+            // a static service of this machine that velocity.toml lists under another name: the same server
+            String other = localStatic(s) ? otherName(known, ours, addr, local) : null;
             if (other != null) {
                 skipped.put(name, new Skip("in velocity.toml as " + other, false));
                 continue;
@@ -91,19 +98,66 @@ public final class ServiceSync {
         return new Plan(register, unregister, skipped);
     }
 
-    /** Same port and the same host: the same text, the same resolved address, or both a loopback address. */
+    private static boolean localStatic(ServiceInfo s) {
+        return !s.dynamic() && (s.node() == null || s.node().isBlank() || "local".equals(s.node()));
+    }
+
+    /** The name of a server the bridge did not register that has this address, or null. */
+    private static String otherName(Map<String, InetSocketAddress> known, Set<String> ours, InetSocketAddress addr, Set<InetAddress> local) {
+        for (Map.Entry<String, InetSocketAddress> e : known.entrySet()) {
+            if (!ours.contains(e.getKey().toLowerCase(Locale.ROOT)) && sameAddress(e.getValue(), addr, local)) return e.getKey();
+        }
+        return null;
+    }
+
+    /** {@link #sameAddress(InetSocketAddress, InetSocketAddress, Set)} without the addresses of this machine. */
     public static boolean sameAddress(InetSocketAddress a, InetSocketAddress b) {
+        return sameAddress(a, b, Set.of());
+    }
+
+    /**
+     * Same port and the same host: the same text, the same resolved address, or both on this machine (a loopback
+     * address or one of {@code local}, e.g. 127.0.0.1 and the machine's LAN address).
+     */
+    public static boolean sameAddress(InetSocketAddress a, InetSocketAddress b, Set<InetAddress> local) {
+        if (exact(a, b)) return true;
+        if (a == null || b == null || a.getPort() != b.getPort()) return false;
+        return thisMachine(a, local) && thisMachine(b, local);
+    }
+
+    /** Same port and the same host text or resolved address – for servers the bridge registered itself. */
+    private static boolean exact(InetSocketAddress a, InetSocketAddress b) {
         if (a == null || b == null || a.getPort() != b.getPort()) return false;
         if (a.getHostString().equalsIgnoreCase(b.getHostString())) return true;
         InetAddress x = a.getAddress(), y = b.getAddress();
-        if (x != null && y != null && x.equals(y)) return true;
-        return loopback(a) && loopback(b);
+        return x != null && y != null && x.equals(y);
     }
 
-    private static boolean loopback(InetSocketAddress a) {
-        if (a.getAddress() != null) return a.getAddress().isLoopbackAddress();
+    private static boolean thisMachine(InetSocketAddress a, Set<InetAddress> local) {
+        InetAddress x = a.getAddress();
+        if (x != null) return x.isLoopbackAddress() || x.isAnyLocalAddress() || local.contains(x);
         String h = a.getHostString().toLowerCase(Locale.ROOT);
         return h.equals("localhost") || h.startsWith("127.") || h.equals("::1") || h.equals("[::1]");
+    }
+
+    private static volatile Set<InetAddress> localCache = Set.of();
+    private static volatile long localTime;
+
+    /** The addresses of this machine's network interfaces (read at most once a minute; empty if they cannot be read). */
+    public static Set<InetAddress> localAddresses() {
+        long now = System.currentTimeMillis();
+        if (now - localTime < 60_000) return localCache;
+        Set<InetAddress> out = new HashSet<>();
+        try {
+            for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                out.addAll(Collections.list(ni.getInetAddresses()));
+            }
+        } catch (SocketException | RuntimeException e) {
+            // no interfaces readable: only loopback counts as this machine
+        }
+        localCache = Set.copyOf(out);
+        localTime = now;
+        return localCache;
     }
 
     private static String text(InetSocketAddress a) {
