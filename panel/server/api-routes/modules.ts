@@ -83,6 +83,6 @@ export function registerModuleRoutes (): void {
     const r = await sendPlayer(p.uuid!, String(b.target || ''))
     audit(actorOf(event), 'player.send', p.uuid!, { target: b.target, ok: r.ok, message: r.message })
     if (!r.ok) throw createError({ statusCode: 422, statusMessage: r.message })
-    return { ok: true, message: r.message }
+    return { ok: true, message: r.message, confirmed: r.confirmed !== false }
   })
 }

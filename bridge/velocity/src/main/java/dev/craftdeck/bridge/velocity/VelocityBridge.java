@@ -117,6 +117,7 @@ public final class VelocityBridge implements Platform {
                 .minimessage("messages.hub-none", "<red>No fallback service is reachable right now.</red>", "No fallback service")
                 .minimessage("messages.already", "<gray>You are already there.</gray>", "Already on a fallback service")
                 .minimessage("messages.unreachable", "<red>That service is not reachable right now.</red>", "Target not reachable")
+                .minimessage("messages.refused", "<red>Could not connect you to <server>:</red> <reason>", "A send from the panel: the server refused the player (<reason>)")
                 .section("command", "Admin command (/cloud)")
                 .description("In-game administration of the cloud, from every server of the network and from the proxy console. Permissions: craftdeck.command.cloud and craftdeck.command.cloud.<sub command>.")
                 .string("command.name", "cloud", "Command name")
@@ -189,7 +190,7 @@ public final class VelocityBridge implements Platform {
         cloudCommand = new CloudCommand(this, proxy, runtime, dataDir);
         cloudCommand.register();
         // sends of the panel with an answer (unknown or unreachable targets are errors, see SendRequest)
-        runtime.handle(SendRequest.OP, params -> SendRequest.handle(this, proxy, params));
+        runtime.handleAsync(SendRequest.OP, params -> SendRequest.handle(this, proxy, params));
         c.on("network", ev -> syncServers());
         syncServers();
         registerHubCommands();

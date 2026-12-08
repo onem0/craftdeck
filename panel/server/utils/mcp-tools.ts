@@ -485,7 +485,7 @@ export const MCP_TOOLS: McpTool[] = [
       if (!p) throw new McpToolError(`${a.player} is not online`)
       ctx.limits(who(p.name))
       const r = await ctx.api('POST', `/players/${enc(p.uuid)}/send`, { target: a.target })
-      return { player: p.name, target: a.target, sent: !!r?.ok }
+      return { player: p.name, target: a.target, sent: !!r?.ok, confirmed: r?.confirmed !== false, message: r?.message }
     }
   },
   {

@@ -62,9 +62,9 @@ export function registerSdkRoutes (): void {
   })
 
   route('POST', '/sdk/send', 'SDK: send a player to group:NAME or service:NAME (body: uuid, target)', async (event) => {
-    sdkService(event)
+    const svc = sdkService(event)
     const b = await body<{ uuid: string; target: string }>(event)
-    const r = await sendPlayer(String(b.uuid), String(b.target))
+    const r = await sendPlayer(String(b.uuid), String(b.target), svc.id)
     return { ok: r.ok, message: r.message }
   })
 

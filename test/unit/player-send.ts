@@ -86,6 +86,41 @@ check('op name the bridge answers', PLAYER_SEND_OP === 'player.send')
   const r = await sendThroughProxies(['a', 'b'], f.ask)
   check('old bridge on a, player on b: ok from b', r.ok && r.proxy === 'b', r)
 }
+// review: a proxy bridge from before player.send gets the old send without an answer until it is restarted
+{
+  const f = proxies({ proxy: OLD })
+  const sent: string[] = []
+  const r = await sendThroughProxies(['proxy'], f.ask, p => { sent.push(p); return true })
+  check('old bridge: sent the old way, ok without confirmation', r.ok && r.confirmed === false && sent.join() === 'proxy' && /without confirmation/.test(r.message) && /update/.test(r.message), { r, sent })
+}
+{
+  const f = proxies({ proxy: OLD })
+  const r = await sendThroughProxies(['proxy'], f.ask, () => false)
+  check('old bridge, old send not delivered: error', !r.ok && /too old/.test(r.message), r)
+}
+{
+  const f = proxies({ a: OLD, b: OLD })
+  const sent: string[] = []
+  const r = await sendThroughProxies(['a', 'b'], f.ask, p => { sent.push(p); return true })
+  check('two old bridges: both get the old send (as before)', r.ok && r.confirmed === false && sent.join() === 'a,b', { r, sent })
+}
+{
+  const f = proxies({ a: OLD, b: { ok: true, message: 'sent' } })
+  const sent: string[] = []
+  const r = await sendThroughProxies(['a', 'b'], f.ask, p => { sent.push(p); return true })
+  check('old bridge on a, player on b (new): confirmed by b, no old send', r.ok && r.confirmed === true && r.proxy === 'b' && sent.length === 0, { r, sent })
+}
+{
+  const f = proxies({ a: OLD, b: { ok: false, message: 'the proxy does not know smp-9 (unknown or not running)' } })
+  const sent: string[] = []
+  const r = await sendThroughProxies(['a', 'b'], f.ask, p => { sent.push(p); return true })
+  check('player on a new proxy that refuses: error, no old send', !r.ok && /smp-9/.test(r.message) && sent.length === 0, { r, sent })
+}
+{
+  const f = proxies({ proxy: { ok: true, message: 'sent' } })
+  const r = await sendThroughProxies(['proxy'], f.ask, () => true)
+  check('new bridge: confirmed', r.ok && r.confirmed === true, r)
+}
 {
   const f = proxies({ a: { ok: false, message: 'You are in maintenance' } })
   const r = await sendThroughProxies(['a'], f.ask)
