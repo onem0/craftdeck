@@ -217,10 +217,11 @@ final class Permissions {
             case "user.group.add" -> modUser(p, h -> h.data().add(inherit(p)));
             case "user.group.remove" -> modUser(p, h -> h.data().remove(inherit(p)));
             case "user.primary" -> modUser(p, h -> { if (!h.setPrimaryGroup(need(p, "group")).wasSuccessful()) throw new IllegalArgumentException("the user is not in that group"); });
-            case "track.create" -> { get(lp().getTrackManager().createAndLoadTrack(need(p, "track"))); yield "track created"; }
-            case "track.delete" -> { get(lp().getTrackManager().deleteTrack(track(p))); yield "track deleted"; }
-            case "track.append" -> { Track t = track(p); t.appendGroup(loadGroup(group(p))); get(lp().getTrackManager().saveTrack(t)); yield "group appended"; }
-            case "track.remove" -> { Track t = track(p); t.removeGroup(group(p)); get(lp().getTrackManager().saveTrack(t)); yield "group removed"; }
+            case "track.create" -> { get(lp().getTrackManager().createAndLoadTrack(need(p, "track"))); pushTracks(); yield "track created"; }
+            case "track.delete" -> { get(lp().getTrackManager().deleteTrack(track(p))); pushTracks(); yield "track deleted"; }
+            case "track.append" -> { Track t = track(p); t.appendGroup(loadGroup(group(p))); saveTrack(t); yield "group appended"; }
+            case "track.remove" -> { Track t = track(p); t.removeGroup(group(p)); saveTrack(t); yield "group removed"; }
+            case "track.insert" -> { Track t = track(p); String m = TrackOps.insert(t, loadGroup(group(p)), TrackOps.position(p.get("position"))); saveTrack(t); yield m; }
             case "user.promote" -> {
                 Track t = track(p);
                 User u = loadUser(need(p, "user"));
@@ -248,6 +249,16 @@ final class Permissions {
         get(lp().getGroupManager().modifyGroup(name, change));
         lp().getMessagingService().ifPresent(ms -> ms.pushUpdate());
         return "group " + name + " updated";
+    }
+
+    /** Saves a changed track and tells the other servers through LuckPerms' messaging (like group changes). */
+    private static void saveTrack(Track t) {
+        get(lp().getTrackManager().saveTrack(t));
+        pushTracks();
+    }
+
+    private static void pushTracks() {
+        lp().getMessagingService().ifPresent(ms -> ms.pushUpdate());
     }
 
     private static String modUser(Map<String, Object> p, Consumer<User> change) {

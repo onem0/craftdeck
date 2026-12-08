@@ -84,6 +84,7 @@ craftdeck perms user Alex group add mod --duration 7d
 craftdeck perms who craftdeck.maintenance.bypass
 craftdeck perms check Alex craftdeck.maintenance.bypass
 craftdeck perms track staff create && craftdeck perms track staff append mod
+craftdeck perms track staff insert admin 1     # put admin at position 1 (the lowest group) – moved if it is in the track
 ```
 
 API: `/api/v1/permissions/*` – see [api.md](api.md).

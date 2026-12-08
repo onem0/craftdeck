@@ -223,7 +223,7 @@ const HELP = `craftdeck – manage the Minecraft network (panel CLI, talks to ${
   perms users | user <name> [group add|remove <g>|set <node> [true|false]|unset <node>|primary <g>|promote|demote <track>]
        node options: --server S --world W --duration 7d|12h|30m (temporary)
   perms who <node> | check <player> <node>  who has a node | effective value on every service
-  perms tracks | track <t> [create|delete|append <g>|remove <g>]
+  perms tracks | track <t> [create|delete|append <g>|remove <g>|insert <g> <position>]   position 1 = the lowest group
   proxy get | set key=value ...             server list, tab list and maintenance texts (bridge settings, docs/proxy.md)
   proxy placeholders                        placeholders usable in those texts
   proxy icons                               server list icons (id, name, size, in use)
@@ -881,11 +881,15 @@ async function permsCmd (c, r) {
     case 'check': return out(await get('/permissions/check', { user: need(r[0], 'player'), node: need(r[1], 'node') }), l => table(l.map(x => ({ service: x.service, context: x.server || '', result: x.ok ? x.result : 'error: ' + x.message })), ['service', 'context', 'result']))
     case 'tracks': return out(await get('/permissions/overview'), o => table(o.tracks.map(t => ({ track: t.name, groups: t.groups.join(' > ') })), ['track', 'groups']))
     case 'track': {
-      const [t, a, x] = r
+      const [t, a, x, y] = r
       need(t, 'track')
       if (['create', 'delete'].includes(a)) return apply({ op: `track.${a}`, track: t })
       if (['append', 'remove'].includes(a)) return apply({ op: `track.${a}`, track: t, group: need(x, 'group') })
-      die('perms track <t> create|delete|append <g>|remove <g>')
+      if (a === 'insert') { // put a group at a position (1 = lowest), a group already in the track is moved
+        if (!/^[1-9]\d{0,4}$/.test(String(y ?? ''))) die('perms track <t> insert <g> <position>   position: 1 = the lowest group of the track')
+        return apply({ op: 'track.insert', track: t, group: need(x, 'group'), position: Number(y) })
+      }
+      die('perms track <t> create|delete|append <g>|remove <g>|insert <g> <position>')
       break
     }
     default: die('craftdeck perms status|enable|disable|storage|password|luckperms|container|groups|group|users|user|who|check|tracks|track')

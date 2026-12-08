@@ -129,14 +129,31 @@
         <!-- tracks -->
         <UCard v-if="tab === 'tracks'">
           <div class="mb-3 flex gap-2"><UInput v-model="newTrack" :placeholder="t('perms.newTrack')" class="w-56" /><UButton icon="i-lucide-plus" :disabled="!newTrack" @click="change({ op: 'track.create', track: newTrack }, () => { newTrack = '' })" /></div>
-          <div v-for="tr in ov?.tracks || []" :key="tr.name" class="flex flex-wrap items-center gap-2 border-t border-default py-2">
-            <b class="w-32">{{ tr.name }}</b>
-            <UBadge v-for="g in tr.groups" :key="g" variant="subtle" class="gap-1">
-              {{ g }}
-              <button class="ml-1" :title="t('perms.removeFromTrack', { g })" :aria-label="t('perms.removeFromTrack', { g })" @click="change({ op: 'track.remove', track: tr.name, group: g })">×</button>
-            </UBadge>
-            <USelect :model-value="''" :items="(ov?.groups || []).map((g: any) => ({ label: g.name, value: g.name }))" :placeholder="t('perms.appendGroup')" class="w-40" @update:model-value="(g: any) => change({ op: 'track.append', track: tr.name, group: g })" />
-            <UButton size="xs" color="error" variant="ghost" icon="i-lucide-trash-2" @click="deleteTrack(tr.name)" />
+          <div class="mb-3 text-sm text-muted">{{ t('perms.trackOrderHint') }}</div>
+          <div class="max-w-2xl space-y-3">
+            <div v-for="tr in ov?.tracks || []" :key="tr.name" class="rounded-lg border border-default">
+              <div class="flex flex-wrap items-center gap-2 border-b border-default px-3 py-2">
+                <span class="text-sm font-semibold">{{ tr.name }}</span>
+                <div class="ml-auto flex items-center gap-2">
+                  <USelect :model-value="''" :items="(ov?.groups || []).filter((g: any) => !tr.groups.includes(g.name)).map((g: any) => ({ label: g.name, value: g.name }))" :placeholder="t('perms.trackAppend')" size="sm" class="w-44" @update:model-value="(g: any) => change({ op: 'track.append', track: tr.name, group: g })" />
+                  <UButton size="sm" color="error" variant="ghost" icon="i-lucide-trash-2" :title="t('common.delete')" :aria-label="t('common.delete')" @click="deleteTrack(tr.name)" />
+                </div>
+              </div>
+              <!-- highest group on top: LuckPerms keeps a track from the lowest (position 1) to the highest -->
+              <ul v-if="tr.groups.length" class="divide-y divide-default">
+                <li v-for="(g, j) in [...tr.groups].reverse()" :key="g" class="flex items-center gap-2 px-3 py-1.5">
+                  <span class="text-sm">{{ g }}</span>
+                  <UBadge v-if="j === 0" size="sm" color="primary" variant="subtle" :label="t('perms.trackHighest')" />
+                  <UBadge v-if="j === tr.groups.length - 1" size="sm" color="neutral" variant="subtle" :label="t('perms.trackLowest')" />
+                  <div class="ml-auto flex">
+                    <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-arrow-up" :disabled="j === 0" :title="t('perms.trackHigher', { g })" :aria-label="t('perms.trackHigher', { g })" @click="moveInTrack(tr.name, g, tr.groups.length - j + 1)" />
+                    <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-arrow-down" :disabled="j === tr.groups.length - 1" :title="t('perms.trackLower', { g })" :aria-label="t('perms.trackLower', { g })" @click="moveInTrack(tr.name, g, tr.groups.length - j - 1)" />
+                    <UButton size="xs" color="error" variant="ghost" icon="i-lucide-x" :title="t('perms.removeFromTrack', { g })" :aria-label="t('perms.removeFromTrack', { g })" @click="change({ op: 'track.remove', track: tr.name, group: g })" />
+                  </div>
+                </li>
+              </ul>
+              <div v-else class="px-3 py-2 text-sm text-muted">{{ t('perms.trackEmpty') }}</div>
+            </div>
           </div>
         </UCard>
       </div>
@@ -225,6 +242,8 @@ async function runCheck () { checking.value = true; try { chk.value = await get(
 const newTrack = ref('')
 // confirm() is called here and not in the template: the template resolves names on the component, not on window
 function deleteGroup (g: string) { if (confirm(t('perms.deleteGroup', { g }))) change({ op: 'group.delete', group: g }, () => { selGroup.value = '' }) }
+/** Puts a group of a track at a position (1 = lowest); the bridge moves it there (track.insert). */
+function moveInTrack (tr: string, g: string, position: number) { change({ op: 'track.insert', track: tr, group: g, position }) }
 function deleteTrack (tr: string) { if (confirm(t('perms.deleteTrack', { t: tr }))) change({ op: 'track.delete', track: tr }) }
 const ctxText = (c: Record<string, string[]>) => Object.entries(c || {}).map(([k, v]) => `${k}=${v.join('|')}`).join(' ') || 'global'
 </script>

@@ -76,6 +76,13 @@ All notable changes to this project are documented here. The format follows [Kee
   CLI: `craftdeck cloud node list|show|add|install|update|reconnect|reset-host-key|remove`.
 - **Remove a group from a track in the panel** (Permissions → Tracks): every group of a track has a remove button
   (`track.remove`, as `craftdeck perms track <t> remove <g>` already did).
+- **Change the order of a track.** New op `track.insert` (`{op, track, group, position}`, position 1 = the lowest group):
+  the Velocity bridge puts the group at that position through the LuckPerms API (`Track#removeGroup` +
+  `Track#insertGroup`); a group that is already in the track is moved, a new one inserted, a position outside the
+  track is refused and changes nothing. In the panel (Permissions → Tracks) every track is a list with its highest
+  group on top (marked *highest* / *lowest*), each group has ↑ / ↓ and a remove button, and the *add as highest* list
+  only offers groups that are not in the track. CLI: `craftdeck perms track <t> insert <g> <position>`. Needs the new
+  Velocity bridge.
 
 ### Changed
 - The Velocity bridge also registers the static services of remote nodes (static services of the panel machine stay
@@ -99,6 +106,9 @@ All notable changes to this project are documented here. The format follows [Kee
   component, not on `window`. The confirmation now runs in the page's script like everywhere else in the panel. A
   new unit test compiles every template of the panel and fails when one calls a browser global (`confirm`, `alert`,
   `window` …).
+- Track changes from the panel, the CLI and the API (create, delete, append, remove, insert) are pushed to the other
+  servers through LuckPerms' messaging right away, like group changes – before, Paper services saw them only at their
+  next sync.
 
 ### Security
 - Remote nodes: RCON listened on all interfaces of a node whose services bind to a public address (Minecraft binds RCON
