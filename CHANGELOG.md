@@ -92,6 +92,15 @@ All notable changes to this project are documented here. The format follows [Kee
   proxy existed).
 
 ### Fixed
+- **Static services on the panel machine are registered at the proxy.** The Velocity bridge left out static services
+  of the panel machine, assuming they are in `velocity.toml` – but a static task that craftdeck creates itself (e.g. a
+  static Paper task) is in no `velocity.toml`, so players could not reach it. Now every running service with
+  `proxied` (Paper, Purpur, Folia, Fabric – not vanilla, not the proxy) is registered and unregistered, dynamic or
+  static, on this machine or a remote node. A server that is already in `velocity.toml` under its name is not
+  registered a second time; neither is a static service of the panel machine that `velocity.toml` lists under another
+  name with the same address (127.0.0.1, `localhost` and the machine's own addresses count as the same host). Dynamic
+  services are registered as before, even on a port an old `velocity.toml` entry names. The bridge never changes or
+  removes entries of `velocity.toml`. Why a service is left out is logged once. Needs the new Velocity bridge.
 - Remote nodes: LuckPerms on a node got the database address of the panel machine when the credentials file sets
   `LUCKPERMS_DATA_ADDRESS` (as the one of `setup-luckperms-db.sh` does) – players were kicked with "A database error
   occurred whilst loading permissions data". On a node the tunnel address now always wins.
