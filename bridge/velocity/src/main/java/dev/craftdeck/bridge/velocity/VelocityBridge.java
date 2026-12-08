@@ -37,6 +37,7 @@ import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,7 +54,7 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 /**
  * craftdeck bridge for Velocity – the proxy side of a craftdeck network:
  * <ul>
- *   <li>registers dynamic services (started by the node) at the proxy and removes them when they stop</li>
+ *   <li>registers the services of the node (dynamic and static) at the proxy and removes them when they stop</li>
  *   <li>fallback groups with load balancing: first join and kicks go to the fallback service with the fewest players</li>
  *   <li>/hub, sending players (SDK, backend plugins), player tracking for the node</li>
  *   <li>{@link ConnectGuard}s: other plugins may deny connections (gates, …)</li>
@@ -74,6 +75,7 @@ public final class VelocityBridge implements Platform {
     private final Logger julLogger = Logger.getLogger("craftdeck-bridge");
     private final MiniMessage mm = MiniMessage.miniMessage();
     private final Set<String> registered = new HashSet<>();
+    private final Map<String, String> skipped = new HashMap<>(); // service -> why it is not registered (logged once)
     private SdkRuntime runtime;
     private Module module;
     private volatile Settings settings = new Settings(Map.of());
@@ -181,7 +183,9 @@ public final class VelocityBridge implements Platform {
             List<List<Object>> rows = new ArrayList<>();
             for (RegisteredServer rs : proxy.getAllServers()) {
                 String n = rs.getServerInfo().getName();
-                rows.add(List.of(n, groupOf(n), registered.contains(n) ? "dynamic" : "static", rs.getPlayersConnected().size()));
+                String kind = !registered.contains(n) ? "static"
+                        : Craftdeck.get().service(n).map(ServiceInfo::dynamic).orElse(true) ? "dynamic" : "static (bridge)";
+                rows.add(List.of(n, groupOf(n), kind, rs.getPlayersConnected().size()));
             }
             return Module.Status.of("players", proxy.getPlayerCount(), "registered services", registered.size(), "time zone", features.zone().getId())
                     .table("Servers", List.of("server", "group", "kind", "players"), rows);
@@ -212,37 +216,33 @@ public final class VelocityBridge implements Platform {
     }
 
     /**
-     * Registers running dynamic services that sit behind the proxy (Paper, Purpur, Folia, Fabric – not vanilla) and
-     * the static services of remote nodes, removes the ones that are gone. Static servers of the panel machine
-     * (velocity.toml) stay.
+     * Registers running services that sit behind the proxy (Paper, Purpur, Folia, Fabric – not vanilla), dynamic and
+     * static, on this machine and on remote nodes, and removes the ones that are gone. Servers in velocity.toml stay as
+     * they are and are never registered a second time (see {@link ServiceSync}).
      */
     synchronized void syncServers() {
         if (!Craftdeck.available()) return;
-        Set<String> want = new HashSet<>();
-        for (ServiceInfo s : Craftdeck.get().services()) {
-            boolean localStatic = !s.dynamic() && (s.node() == null || s.node().isBlank() || "local".equals(s.node()));
-            if (localStatic || !s.proxied() || !s.running() || s.port() <= 0) continue;
-            want.add(s.name());
-            InetSocketAddress addr = new InetSocketAddress(s.host() == null || s.host().isBlank() ? "127.0.0.1" : s.host(), s.port());
-            Optional<RegisteredServer> cur = proxy.getServer(s.name());
-            if (cur.isPresent()) {
-                if (cur.get().getServerInfo().getAddress().equals(addr)) continue;
-                if (!registered.contains(s.name())) {
-                    log.warn("Service {} has the name of a server in velocity.toml – not registered", s.name());
-                    continue;
-                }
-                proxy.unregisterServer(cur.get().getServerInfo());
-            }
-            proxy.registerServer(new ServerInfo(s.name(), addr));
-            registered.add(s.name());
-            log.info("Service {} registered ({}:{}, group {})", s.name(), addr.getHostString(), s.port(), s.group());
+        Map<String, InetSocketAddress> current = new LinkedHashMap<>();
+        for (RegisteredServer rs : proxy.getAllServers()) current.put(rs.getServerInfo().getName(), rs.getServerInfo().getAddress());
+        ServiceSync.Plan plan = ServiceSync.plan(Craftdeck.get().services(), current, registered);
+        for (ServiceSync.Register r : plan.register()) {
+            if (r.replace()) proxy.getServer(r.name()).ifPresent(rs -> proxy.unregisterServer(rs.getServerInfo()));
+            proxy.registerServer(new ServerInfo(r.name(), r.address()));
+            registered.add(r.name());
+            log.info("Service {} registered ({}:{}, group {})", r.name(), r.address().getHostString(), r.address().getPort(), r.group());
         }
-        for (String n : new ArrayList<>(registered)) {
-            if (want.contains(n)) continue;
+        for (String n : plan.unregister()) {
             proxy.getServer(n).ifPresent(rs -> proxy.unregisterServer(rs.getServerInfo()));
             registered.remove(n);
             log.info("Service {} unregistered", n);
         }
+        // reasons for services left out: logged once per change, not every 10 seconds
+        for (Map.Entry<String, ServiceSync.Skip> e : plan.skipped().entrySet()) {
+            if (e.getValue().reason().equals(skipped.put(e.getKey(), e.getValue().reason()))) continue;
+            if (e.getValue().warning()) log.warn("Service {}: {}", e.getKey(), e.getValue().reason());
+            else log.info("Service {} not registered by the bridge ({})", e.getKey(), e.getValue().reason());
+        }
+        skipped.keySet().retainAll(plan.skipped().keySet());
     }
 
     private List<String> fallbackGroups() {
