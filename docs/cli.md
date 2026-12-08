@@ -116,7 +116,7 @@ craftdeck – manage the Minecraft network (panel CLI, talks to http://127.0.0.1
   perms users | user <name> [group add|remove <g>|set <node> [true|false]|unset <node>|primary <g>|promote|demote <track>]
        node options: --server S --world W --duration 7d|12h|30m (temporary)
   perms who <node> | check <player> <node>  who has a node | effective value on every service
-  perms tracks | track <t> [create|delete|append <g>|remove <g>]
+  perms tracks | track <t> [create|delete|append <g>|remove <g>|insert <g> <position>]   position 1 = the lowest group
   proxy get | set key=value ...             server list, tab list and maintenance texts (bridge settings, docs/proxy.md)
   proxy placeholders                        placeholders usable in those texts
   proxy icons                               server list icons (id, name, size, in use)
