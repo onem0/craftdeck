@@ -1,4 +1,4 @@
-// Unit test: the order of LuckPerms tracks in the proxy bridge (track.insert) – with a fake track that behaves
+// Unit test: changes of LuckPerms tracks in the proxy bridge (track.insert/append/remove) – with a fake track that behaves
 // like LuckPerms' own (insertGroup fails for a group that is already there, removeGroup for one that is not):
 //   ./build.sh bridge-velocity
 //   java -cp "dist/craftdeck-bridge-velocity-1.0.0.jar:.cache/maven/api-5.4.jar" test/unit/TrackOpsTest.java
@@ -107,6 +107,22 @@ public class TrackOpsTest {
         g6.failInsert = true;
         String e6 = error(() -> TrackOps.insert(g6.track, group("mod"), 1));
         check("a failed insert is an error and restores the order", e6 != null && e6.contains("could not insert") && g6.groups.equals(List.of("default", "helper", "mod")), e6 + " " + g6.groups);
+
+        // append and remove: a refusal of LuckPerms is an error, never "appended"/"removed" (track.append/remove)
+        Fake a = new Fake("default", "mod");
+        m = TrackOps.append(a.track, group("admin"));
+        check("append a new group as the highest", a.groups.equals(List.of("default", "mod", "admin")) && m.contains("default > mod > admin"), m);
+        String ea = error(() -> TrackOps.append(a.track, group("mod")));
+        check("append a group that is already in the track is an error", ea != null && ea.contains("already in track staff") && a.groups.equals(List.of("default", "mod", "admin")), ea);
+        m = TrackOps.remove(a.track, "mod");
+        check("remove a group", a.groups.equals(List.of("default", "admin")) && m.contains("removed") && m.contains("default > admin"), m);
+        String er = error(() -> TrackOps.remove(a.track, "mod"));
+        check("remove a group that is not in the track is an error", er != null && er.contains("not in track staff"), er);
+        String eg = error(() -> TrackOps.remove(a.track, "nope"));
+        check("remove an unknown group is an error", eg != null && eg.contains("nope is not in track"), eg);
+        Fake full = new Fake("default");
+        full.failInsert = true; // unrelated to append: append still works
+        check("append is not affected by insert", TrackOps.append(full.track, group("vip")).contains("appended"), full.groups);
 
         // the position of a request
         check("position from a JSON number (double)", TrackOps.position(2.0) == 2, TrackOps.position(2.0));

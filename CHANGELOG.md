@@ -109,6 +109,12 @@ All notable changes to this project are documented here. The format follows [Kee
 - Track changes from the panel, the CLI and the API (create, delete, append, remove, insert) are pushed to the other
   servers through LuckPerms' messaging right away, like group changes – before, Paper services saw them only at their
   next sync.
+- **Track changes that LuckPerms refuses are errors.** The Velocity bridge ignored the result of
+  `Track#appendGroup` / `Track#removeGroup`: appending a group that is already in the track or removing one that is not
+  answered "group appended" / "group removed". Now these are errors with the reason and the track's order (HTTP 400 in
+  the API, a toast in the panel, exit code 1 in the CLI); `track.create` of an existing track is an error too instead of
+  "track created". After a refused change the panel loads the tracks again, so it shows what LuckPerms has. Needs the
+  new Velocity bridge.
 
 ### Security
 - Remote nodes: RCON listened on all interfaces of a node whose services bind to a public address (Minecraft binds RCON

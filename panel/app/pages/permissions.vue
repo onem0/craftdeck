@@ -229,7 +229,10 @@ async function change (b: any, after?: () => void) {
     await loadOverview()
     if (selGroup.value && b.op?.startsWith('group.') && b.op !== 'group.delete') group.value = await get(`/permissions/groups/${encodeURIComponent(selGroup.value)}`)
     if (selUser.value && b.op?.startsWith('user.')) user.value = await get(`/permissions/users/${encodeURIComponent(selUser.value)}`)
-  } catch {}
+  } catch {
+    // the reason is already shown (useApi); show what LuckPerms really has now – the view may have been out of date
+    if (b.op?.startsWith('track.')) await loadOverview()
+  }
 }
 const whoNode = ref('')
 const who = ref<any[] | null>(null)

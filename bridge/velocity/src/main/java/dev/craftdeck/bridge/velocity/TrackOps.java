@@ -6,7 +6,8 @@ import net.luckperms.api.model.group.Group;
 import net.luckperms.api.track.Track;
 
 /**
- * Changes of the order of a LuckPerms track. A track goes from its lowest group (the first, position 1) to its
+ * Changes of a LuckPerms track: the order, appending and removing groups – every refusal of LuckPerms is an
+ * error, never a success message. A track goes from its lowest group (the first, position 1) to its
  * highest; {@code promote} moves a player to the next group. Works only on the {@link Track} it is given – saving and
  * telling the other servers is the caller's job – and uses no Velocity types, so it is unit tested with a fake track.
  */
@@ -34,6 +35,22 @@ public final class TrackOps {
             need(r, "insert " + name + " into track " + track.getName());
         }
         return "group " + name + " is now at position " + position + " of track " + track.getName() + ": " + order(track);
+    }
+
+    /** Appends a group as the highest of the track; a group that is already in the track is an error. */
+    public static String append(Track track, Group group) {
+        DataMutateResult r = track.appendGroup(group);
+        if (r == DataMutateResult.FAIL_ALREADY_HAS) throw new IllegalArgumentException("group " + group.getName() + " is already in track " + track.getName() + " (" + order(track) + ")");
+        need(r, "append " + group.getName() + " to track " + track.getName());
+        return "group " + group.getName() + " appended to track " + track.getName() + ": " + order(track);
+    }
+
+    /** Removes a group from the track; a group that is not in the track is an error. */
+    public static String remove(Track track, String group) {
+        DataMutateResult r = track.removeGroup(group);
+        if (r == DataMutateResult.FAIL_LACKS) throw new IllegalArgumentException("group " + group + " is not in track " + track.getName() + " (" + order(track) + ")");
+        need(r, "remove " + group + " from track " + track.getName());
+        return "group " + group + " removed from track " + track.getName() + ": " + order(track);
     }
 
     /** The position of a request: a whole number (JSON numbers arrive as doubles), "missing" otherwise. */

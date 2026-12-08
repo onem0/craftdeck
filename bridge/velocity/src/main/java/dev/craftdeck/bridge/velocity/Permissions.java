@@ -217,10 +217,16 @@ final class Permissions {
             case "user.group.add" -> modUser(p, h -> h.data().add(inherit(p)));
             case "user.group.remove" -> modUser(p, h -> h.data().remove(inherit(p)));
             case "user.primary" -> modUser(p, h -> { if (!h.setPrimaryGroup(need(p, "group")).wasSuccessful()) throw new IllegalArgumentException("the user is not in that group"); });
-            case "track.create" -> { get(lp().getTrackManager().createAndLoadTrack(need(p, "track"))); pushTracks(); yield "track created"; }
+            case "track.create" -> {
+                String n = need(p, "track").toLowerCase();
+                if (get(lp().getTrackManager().loadTrack(n)).isPresent()) throw new IllegalArgumentException("track " + n + " already exists");
+                get(lp().getTrackManager().createAndLoadTrack(n));
+                pushTracks();
+                yield "track " + n + " created";
+            }
             case "track.delete" -> { get(lp().getTrackManager().deleteTrack(track(p))); pushTracks(); yield "track deleted"; }
-            case "track.append" -> { Track t = track(p); t.appendGroup(loadGroup(group(p))); saveTrack(t); yield "group appended"; }
-            case "track.remove" -> { Track t = track(p); t.removeGroup(group(p)); saveTrack(t); yield "group removed"; }
+            case "track.append" -> { Track t = track(p); String m = TrackOps.append(t, loadGroup(group(p))); saveTrack(t); yield m; }
+            case "track.remove" -> { Track t = track(p); String m = TrackOps.remove(t, group(p)); saveTrack(t); yield m; }
             case "track.insert" -> { Track t = track(p); String m = TrackOps.insert(t, loadGroup(group(p)), TrackOps.position(p.get("position"))); saveTrack(t); yield m; }
             case "user.promote" -> {
                 Track t = track(p);
