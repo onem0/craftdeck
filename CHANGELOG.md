@@ -74,6 +74,8 @@ All notable changes to this project are documented here. The format follows [Kee
   about them until the node is back. After a panel update the agent gets the same version (services keep running).
 - API: `POST /api/v1/cloud/nodes`, `GET/DELETE /api/v1/cloud/nodes/:id`, `POST /api/v1/cloud/nodes/:id/install|update|reconnect|reset-host-key`.
   CLI: `craftdeck cloud node list|show|add|install|update|reconnect|reset-host-key|remove`.
+- **Remove a group from a track in the panel** (Permissions → Tracks): every group of a track has a remove button
+  (`track.remove`, as `craftdeck perms track <t> remove <g>` already did).
 
 ### Changed
 - The Velocity bridge also registers the static services of remote nodes (static services of the panel machine stay

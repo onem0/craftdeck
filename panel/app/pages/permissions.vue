@@ -131,7 +131,10 @@
           <div class="mb-3 flex gap-2"><UInput v-model="newTrack" :placeholder="t('perms.newTrack')" class="w-56" /><UButton icon="i-lucide-plus" :disabled="!newTrack" @click="change({ op: 'track.create', track: newTrack }, () => { newTrack = '' })" /></div>
           <div v-for="tr in ov?.tracks || []" :key="tr.name" class="flex flex-wrap items-center gap-2 border-t border-default py-2">
             <b class="w-32">{{ tr.name }}</b>
-            <UBadge v-for="g in tr.groups" :key="g" variant="subtle" :label="g" />
+            <UBadge v-for="g in tr.groups" :key="g" variant="subtle" class="gap-1">
+              {{ g }}
+              <button class="ml-1" :title="t('perms.removeFromTrack', { g })" :aria-label="t('perms.removeFromTrack', { g })" @click="change({ op: 'track.remove', track: tr.name, group: g })">×</button>
+            </UBadge>
             <USelect :model-value="''" :items="(ov?.groups || []).map((g: any) => ({ label: g.name, value: g.name }))" :placeholder="t('perms.appendGroup')" class="w-40" @update:model-value="(g: any) => change({ op: 'track.append', track: tr.name, group: g })" />
             <UButton size="xs" color="error" variant="ghost" icon="i-lucide-trash-2" @click="deleteTrack(tr.name)" />
           </div>
