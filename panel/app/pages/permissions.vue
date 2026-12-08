@@ -79,7 +79,7 @@
             <template #header>
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="font-semibold">{{ group.name }}</div>
-                <UButton size="xs" color="error" variant="soft" icon="i-lucide-trash-2" :label="t('common.delete')" @click="confirm(t('perms.deleteGroup', { g: group.name })) && change({ op: 'group.delete', group: group.name }, () => { selGroup = '' })" />
+                <UButton size="xs" color="error" variant="soft" icon="i-lucide-trash-2" :label="t('common.delete')" @click="deleteGroup(group.name)" />
               </div>
             </template>
             <div class="grid gap-3 md:grid-cols-3">
@@ -133,7 +133,7 @@
             <b class="w-32">{{ tr.name }}</b>
             <UBadge v-for="g in tr.groups" :key="g" variant="subtle" :label="g" />
             <USelect :model-value="''" :items="(ov?.groups || []).map((g: any) => ({ label: g.name, value: g.name }))" :placeholder="t('perms.appendGroup')" class="w-40" @update:model-value="(g: any) => change({ op: 'track.append', track: tr.name, group: g })" />
-            <UButton size="xs" color="error" variant="ghost" icon="i-lucide-trash-2" @click="confirm(t('perms.deleteTrack', { t: tr.name })) && change({ op: 'track.delete', track: tr.name })" />
+            <UButton size="xs" color="error" variant="ghost" icon="i-lucide-trash-2" @click="deleteTrack(tr.name)" />
           </div>
         </UCard>
       </div>
@@ -220,5 +220,8 @@ const chk = ref<any[] | null>(null)
 const checking = ref(false)
 async function runCheck () { checking.value = true; try { chk.value = await get('/permissions/check', { user: chkUser.value, node: chkNode.value }) } catch {} finally { checking.value = false } }
 const newTrack = ref('')
+// confirm() is called here and not in the template: the template resolves names on the component, not on window
+function deleteGroup (g: string) { if (confirm(t('perms.deleteGroup', { g }))) change({ op: 'group.delete', group: g }, () => { selGroup.value = '' }) }
+function deleteTrack (tr: string) { if (confirm(t('perms.deleteTrack', { t: tr }))) change({ op: 'track.delete', track: tr }) }
 const ctxText = (c: Record<string, string[]>) => Object.entries(c || {}).map(([k, v]) => `${k}=${v.join('|')}`).join(' ') || 'global'
 </script>
