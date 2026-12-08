@@ -188,6 +188,8 @@ public final class VelocityBridge implements Platform {
         });
         cloudCommand = new CloudCommand(this, proxy, runtime, dataDir);
         cloudCommand.register();
+        // sends of the panel with an answer (unknown or unreachable targets are errors, see SendRequest)
+        runtime.handle(SendRequest.OP, params -> SendRequest.handle(this, proxy, params));
         c.on("network", ev -> syncServers());
         syncServers();
         registerHubCommands();
@@ -310,7 +312,7 @@ public final class VelocityBridge implements Platform {
         return p.createConnectionRequest(rs).connectWithIndication();
     }
 
-    private Component msg(String key, String server, Component reason) {
+    Component msg(String key, String server, Component reason) {
         return mm.deserialize(settings.getString(key, ""),
                 Placeholder.unparsed("server", server == null ? "" : server),
                 Placeholder.component("reason", reason == null ? Component.empty() : reason));

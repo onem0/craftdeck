@@ -90,6 +90,11 @@ All notable changes to this project are documented here. The format follows [Kee
   replacement was being prepared, the cloud manager started one more and both took the first free id (likely on a
   remote node, where preparing takes longer). Ids are now reserved while a service is prepared, the manager starts
   nothing for a task with a service being prepared, and such services count against `maxServices`.
+- **`craftdeck send` (API `POST /players/:uuid/send`, `/cloud exec send`, MCP `send_player`) reports errors.** It
+  answered `{"ok": true}` as soon as the request was queued for the proxy, also for targets the proxy does not know.
+  The panel now asks the proxy bridge (`player.send`) and waits for the result: an unknown or stopped target, a denied
+  or refused connection or no answer within 10 s is an error (HTTP 422 with the reason; `/sdk/send` answers
+  `{ok: false, message}`). A proxy bridge from before this change is reported as too old – update it.
 - Removing a service of a remote node from its server page was refused; it now stops the service and deletes it like
   the cloud does (dynamic: folder removed, static: folder archived on the node).
 

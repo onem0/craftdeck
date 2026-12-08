@@ -64,7 +64,8 @@ export function registerSdkRoutes (): void {
   route('POST', '/sdk/send', 'SDK: send a player to group:NAME or service:NAME (body: uuid, target)', async (event) => {
     sdkService(event)
     const b = await body<{ uuid: string; target: string }>(event)
-    return { ok: sendPlayer(String(b.uuid), String(b.target)) }
+    const r = await sendPlayer(String(b.uuid), String(b.target))
+    return { ok: r.ok, message: r.message }
   })
 
   route('POST', '/sdk/setting', 'SDK: change one module setting from the game (body: module, scope, key, value)', async (event) => {

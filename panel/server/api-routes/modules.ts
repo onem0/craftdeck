@@ -80,8 +80,9 @@ export function registerModuleRoutes (): void {
 
   route('POST', '/players/:uuid/send', 'Send a player to group:NAME or service:NAME (body: target)', async (event, p) => {
     const b = await body<{ target: string }>(event)
-    const ok = sendPlayer(p.uuid!, String(b.target || ''))
-    audit(actorOf(event), 'player.send', p.uuid!, { target: b.target, ok })
-    return { ok }
+    const r = await sendPlayer(p.uuid!, String(b.target || ''))
+    audit(actorOf(event), 'player.send', p.uuid!, { target: b.target, ok: r.ok, message: r.message })
+    if (!r.ok) throw createError({ statusCode: 422, statusMessage: r.message })
+    return { ok: true, message: r.message }
   })
 }

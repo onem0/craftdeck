@@ -586,13 +586,12 @@ export function publish (from: string, channel: string, data: unknown): void {
   broadcast('channel', { channel, from, data }, c => c.channels.has(channel))
 }
 
-/** Sends a player via the proxy bridge(s). */
-export function sendPlayer (uuid: string, target: string): boolean {
+/** Sends a player via the proxy bridge(s) and waits for the result (never "ok" for an unknown target). */
+export function sendPlayer (uuid: string, target: string): Promise<SendOutcome> {
   if (!/^[0-9a-f-]{36}$/.test(uuid) || !/^(group|service|server):[\w.-]{1,48}$|^[\w.-]{1,48}$/.test(target)) throw createError({ statusCode: 400, statusMessage: 'uuid/target' })
   const p = players.get(uuid)
-  const proxies = getConfig().servers.filter(s => s.type === 'velocity').map(s => s.id)
-  const targets = p ? [p.proxy] : proxies
-  let n = 0
-  for (const proxy of targets) n += sendTo(proxy, 'send', { uuid, target })
-  return n > 0
+  const online = connectedServices()
+  const proxies = getConfig().servers.filter(s => s.type === 'velocity' && online.has(s.id)).map(s => s.id)
+  const order = p && proxies.includes(p.proxy) ? [p.proxy, ...proxies.filter(x => x !== p.proxy)] : proxies
+  return sendThroughProxies(order, proxy => coreRequest(proxy, PLAYER_SEND_OP, { uuid, target }, 15_000))
 }
